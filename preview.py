@@ -20,7 +20,7 @@ def grab(name):
     pix=win.grab()
     pix.scaledToWidth(1440,Qt.SmoothTransformation).save(name+'.png')
 grab('monitor')
-for i in range(8):
+for i in range(9):
     win.nav.setCurrentRow(i)
     app.processEvents()
 win.nav.setCurrentRow(1)
@@ -63,6 +63,34 @@ win.set_reference()
 win.files.setCurrentRow(1)
 assert win.estimate(1)[0] is not None
 grab('inversion')
+from reporting import generate
+from pypdf import PdfReader
+generate(win,out/'replay.pdf')
+pages=PdfReader(out/'replay.pdf').pages
+assert len(pages)==3 and '当前帧' in pages[0].extract_text()
+win.nav.setCurrentRow(0)
+grab('home')
+win.nav.setCurrentRow(8)
+grab('comparison')
+assert len(win.compare.rows)==7 and win.compare.rows[-1][-1]=='试算'
+win.nav.setCurrentRow(5)
+def request(fault,scan=True):
+    import time
+    dev=win.devices
+    dev.fault.setCurrentText(fault)
+    dev.begin(scan)
+    deadline=time.monotonic()+5
+    while dev.job is not None and time.monotonic()<deadline:
+        app.processEvents()
+        time.sleep(.01)
+    assert dev.job is None
+    return dev.frame
+assert request('超时') is None
+assert request('断连') is None
+assert request('正常',False) is None
+assert request('正常').shape==(2001,4)
+grab('devices')
+win.nav.setCurrentRow(1)
 win.algorithm.setCurrentIndex(1)
 win.dt.setValue(2.5)
 assert win.estimate(1)[0].temp==2.5
@@ -137,6 +165,8 @@ assert win.timer.interval()==500
 assert '失谷' in win.badge.toolTip()
 win.files.setCurrentRow(46)
 grab('scenario')
+generate(win,out/'simulation.pdf')
+assert len(PdfReader(out/'simulation.pdf').pages)==5
 win.inspector.save(out/'trend.png',True)
 assert QImage(str(out/'trend.png')).width()==3780
 snap=win.snapshot()
