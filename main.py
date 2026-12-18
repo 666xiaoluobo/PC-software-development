@@ -4,13 +4,13 @@ from PySide6.QtWidgets import *
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 import pyqtgraph as pg
-from spectra import ROOT, simulate, rows, prepare, scan, np
+from spectra import ROOT, simulate, prepare, scan, np
 from PySide6.QtCore import QThread
 from PySide6.QtGui import QShortcut, QKeySequence
 from pathlib import Path
 from html import escape
 import os
-VERSION = '0.3.0'
+from analysis_core import VERSION, PROFILES, COEFF, guess, solve
 
 class Loader(QThread):
     def run(self):
@@ -19,6 +19,9 @@ class Loader(QThread):
         except Exception as exc:
             self.result = {},[(self.root,str(exc))]
 
+
+def safe_field(value):
+    return "'"+value if value.lstrip().startswith(('=','+','-','@')) else value
 
 def button(label, action):
     b = QPushButton(label)
@@ -43,7 +46,7 @@ def title(box, text):
 class Window(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('光纤温湿度监测系统  ·  交互原型 V0.3.0')
+        self.setWindowTitle('光纤温湿度监测系统  ·  离线版 V'+VERSION)
         area = self.screen().availableGeometry()
         self.resize(min(1440,area.width()-18),min(880,area.height()-48))
         self.data = {}
@@ -63,7 +66,7 @@ class Window(QWidget):
         self.nav.setFixedWidth(130)
         self.nav.addItems(['01    监测主页','02    实验回放','03    光谱分析','04    参数标定','05    历史数据','06    设备管理','07    系统设置'])
         side.addWidget(self.nav)
-        side.addWidget(QLabel('  LOCAL    /    V0.3.0'))
+        side.addWidget(QLabel('  LOCAL    /    V'+VERSION))
         body = panel(root,1,name='base')
         head = panel(body,horizontal=True)
         title(head,'光纤温湿度监测系统')
@@ -98,6 +101,7 @@ class Window(QWidget):
         self.group.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.group.setMaximumWidth(340)
         self.group.view().setMinimumWidth(530)
+        self.group.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
         self.group.setMaxVisibleItems(14)
         bar.addWidget(self.group)
         bar.addStretch()
@@ -106,6 +110,23 @@ class Window(QWidget):
         self.channel = QComboBox()
         self.channel.addItems(['C   归一化','A   输出','B   参考'])
         bar.addWidget(self.channel)
+        self.methods = panel(plots,horizontal=True)
+        self.profile = QComboBox()
+        self.profile.addItems(PROFILES.keys())
+        self.algorithm = QComboBox()
+        self.algorithm.addItems(['仅寻谷','已知温差补偿','四谷反演'])
+        self.dt = QDoubleSpinBox()
+        self.dt.setRange(-100,100)
+        self.dt.setPrefix('整批 ΔT ')
+        self.dt.setSuffix(' °C')
+        self.reference = button('设为参考',self.set_reference)
+        for control in [self.profile,self.algorithm,self.dt,self.reference]:
+            self.methods.addWidget(control)
+        self.methods.addStretch()
+        self.profile.currentIndexChanged.connect(self.reprocess)
+        self.algorithm.currentIndexChanged.connect(self.update_method)
+        self.dt.valueChanged.connect(self.render)
+        self.ref = None
         box = panel(plots,5)
         self.caption = title(box,'')
         self.chart = pg.PlotWidget()
@@ -169,7 +190,7 @@ class Window(QWidget):
         self.mode(True)
         self.theme(False)
         self.keys = []
-        for key,cmd in [('Space',self.toggle),('Ctrl+Right',lambda:self.step(1)),('Ctrl+Left',lambda:self.step(-1)),('Ctrl+O',self.open_root),('Ctrl+E',self.export)]:
+        for key,cmd in [('Space',self.toggle),('Ctrl+Right',lambda:self.manual(1)),('Ctrl+Left',lambda:self.manual(-1)),('Ctrl+O',self.open_root),('Ctrl+E',self.export)]:
             shortcut=QShortcut(QKeySequence(key),self)
             shortcut.activated.connect(lambda fn=cmd: fn() if self.stack.currentIndex()==0 or fn==self.open_root else None)
             self.keys.append(shortcut)
@@ -177,7 +198,15 @@ class Window(QWidget):
         self.files.itemClicked.connect(lambda _:self.stop())
         self.status=QLabel()
         body.addWidget(self.status)
-        self.load_root(Path(os.environ.get("FIBER_DATA",ROOT/'数据')),True)
+        default = ROOT/'数据'
+        if getattr(sys,'frozen',False):
+            exe = Path(sys.executable).parent
+            default = exe/'数据'
+            if not default.exists() and exe.parent.name=='dist' and exe.parent.parent.name=='04_上位机软件':
+                default = exe.parent.parent.parent/'数据'
+        self.load_root(Path(os.environ.get("FIBER_DATA",default)),True)
+        if '--smoke-test' in sys.argv:
+            QTimer.singleShot(300,self.close)
 
     def closeEvent(self,event):
         if self.worker and self.worker.isRunning():
@@ -213,7 +242,7 @@ class Window(QWidget):
         self.group.blockSignals(True)
         self.group.clear()
         for name,items in data.items():
-            self.group.addItem(f'{name}   ({len(items)})',name)
+            self.group.addItem(f'{name.removeprefix("MI湿度/MI湿度/")}   ({len(items)})',name)
         self.group.setCurrentIndex(next((i for i,g in enumerate(data) if g.endswith('厚sio2/湿度-上升')),0))
         self.group.blockSignals(False)
         self.mode(False)
@@ -274,12 +303,63 @@ class Window(QWidget):
 
     def reload(self):
         self.stop()
-        self.seq = self.model if self.sim else prepare(self.data[self.group.currentData()])
+        self.methods.parentWidget().setVisible(not self.sim)
+        self.profile.blockSignals(True)
+        folder = '' if self.sim else self.data[self.group.currentData()][0].path.parent.as_posix()
+        self.profile.setCurrentIndex(guess(folder))
+        self.profile.blockSignals(False)
         self.group.setToolTip(self.group.currentText())
+        self.profile.setToolTip('定位模板仅决定搜索窗口，不能证明标定适用。切换将清除参考帧。')
+        self.reprocess()
+
+    def reprocess(self,*_):
+        self.stop()
+        self.ref = None
         self.files.clear()
+        self.algorithm.setCurrentIndex(0)
+        self.dt.setValue(0)
+        self.seq = self.model if self.sim else prepare(self.data[self.group.currentData()],self.profile.currentText())
         self.files.addItems([f[0] for f in self.seq])
+        for idx,f in enumerate(self.seq):
+            item = self.files.item(idx)
+            item.setToolTip(f[4])
+            if f[4] not in ['两法一致','仅回放','模型设定']:
+                item.setText('!   '+f[0])
         self.seek.setRange(0,len(self.seq)-1)
         self.files.setCurrentRow(0)
+        self.update_method()
+
+    def update_method(self,*_):
+        self.dt.setVisible(self.algorithm.currentIndex()==1)
+        self.dt.setToolTip('相对参考帧的已知温差，整批非参考帧共用。参考帧温差为零。')
+        self.render()
+
+    def set_reference(self):
+        self.stop()
+        i = self.files.currentRow()
+        if i>=0 and self.seq[i][4]=='两法一致':
+            self.ref = i
+            self.render()
+
+    def estimate(self,i):
+        f = self.seq[i]
+        if self.sim:
+            return None,'模型输入 · 非测量结果'
+        if f[4]!='两法一致':
+            return None,'当前帧未通过双方法一致性检查' if self.profile.currentIndex() else '未匹配定位参数，仅浏览原谱'
+        if self.algorithm.currentIndex()==0:
+            return None,'选择解算方法并设置参考帧'
+        if self.ref is None:
+            return None,'请选取两法一致的参考帧'
+        if self.algorithm.currentIndex()==2 and len(f[3])!=4:
+            return None,'四谷反演需要完整的 MI 四谷'
+        dt = (0.0 if i==self.ref else self.dt.value()) if self.algorithm.currentIndex()==1 else None
+        result = solve(f[3],self.seq[self.ref][3],dt)
+        # A pair of in-range endpoints cannot span more than the whole 1-D test interval.
+        mi = len(f[3])==4
+        if abs(result.temp)>(50 if mi else 45)+1e-8 or (mi and abs(result.rh)>50+1e-8):
+            return None,'超出单项试验跨度，已停止本帧输出'
+        return result,'名义系数试算 · 非实测'
 
     def stop(self):
         self.timer.stop()
@@ -314,7 +394,8 @@ class Window(QWidget):
         if j>=len(channels):
             return
         self.counter.setText(f'{i+1} / {len(self.seq)}')
-        self.info.setText(f'{name}    ·    {len(x)} 点')
+        self.info.setText(f'{name[:16]}    ·    {len(x)} 点')
+        self.info.setToolTip(name)
         self.caption.setText(('模拟采集    /    ' if self.sim else '本地原谱    /    ')+['归一化光谱 C','输出光谱 A','参考光谱 B'][j])
         p = self.chart
         p.clear()
@@ -332,9 +413,17 @@ class Window(QWidget):
         p.setYRange(min(channels[j]),max(channels[j]),padding=.14)
         self.state.setText(state+(f'   ·   {len(z)} 谷' if len(z) else ''))
         self.values.setText('谷号            波长 / nm\n\n'+'\n\n'.join(f'D{k+1}             {v:.3f}' for k,v in enumerate(z)))
-        self.note.setText('模拟数据 · 读数为模型输入，谷位为设定中心。' if self.sim else '本地实验回放。\n\n未绑定有效标定与参考工况，暂不输出温湿度。')
+        self.reference.setEnabled(state=='两法一致')
+        self.reference.setText('设为参考' if self.ref is None else '参考 '+self.seq[self.ref][0][:14]+' · 重设')
+        result,reason = self.estimate(i)
+        self.note.setStyleSheet('font-weight:bold;color:#dc8228' if not result and not self.sim else '')
+        self.note.setText(reason)
+        if result:
+            source = '外部温差' if self.algorithm.currentIndex()==1 else '反演温差'
+            self.note.setText(f'{reason}\n{source} · 残差 RMS {result.rms:.2f} pm\n未补偿 {result.raw:+.2f} %RH')
+        values = f[5:] if self.sim else (result.rh,result.temp) if result else (None,None)
         for k,u in enumerate([' %RH',' °C']):
-            self.metrics[k].setText((f'{f[5+k]:+.2f}' if self.sim else '—')+u)
+            self.metrics[k].setText((f'{values[k]:+.2f}' if values[k] is not None else '—')+u)
         t = self.trend
         t.clear()
         self.trendlabel.setText('模拟设定    /    ΔRH (%RH)   ·   ΔT (°C)' if self.sim else 'D1 波长变化    /    相对首个有效定位帧')
@@ -344,6 +433,15 @@ class Window(QWidget):
         if self.sim:
             for k,color in enumerate([self.accent,'#e5842a']):
                 t.plot(ids,[r[5+k] for r in self.seq[:i+1]],pen=pg.mkPen(color,width=2))
+        elif self.ref is not None and self.algorithm.currentIndex():
+            t.setLabel('left','变化量')
+            self.trendlabel.setText('名义试算   /   ΔRH (%RH)   ·   ΔT (°C)')
+            series=[self.estimate(n)[0] for n in range(i+1)]
+            for attr,color in [('rh',self.accent),('temp','#e5842a')]:
+                t.plot(ids,[getattr(v,attr) if v else np.nan for v in series],pen=pg.mkPen(color,width=2),symbol='o',symbolSize=5,symbolBrush=color,connect='finite')
+        elif any(len(r[3]) for r in self.seq):
+            ref = next(r[3][0] for r in self.seq if len(r[3]))
+            t.plot(ids,[r[3][0]-ref if len(r[3]) else np.nan for r in self.seq[:i+1]],pen=pg.mkPen(self.accent,width=2),symbol='o',symbolSize=5,symbolBrush=self.accent,connect='finite')
         else:
             self.trendlabel.setText('归一化光谱最低值   /   按文件顺序')
             t.setLabel('left','dB')
@@ -366,9 +464,16 @@ class Window(QWidget):
     def save(self,path):
         with open(path,'x',encoding='utf-8-sig',newline='') as out:
             w = csv.writer(out)
-            w.writerow(['来源','编号','状态','D1_nm','D2_nm','D3_nm','D4_nm','模拟ΔRH_%RH','模拟ΔT_°C'])
-            for f in self.seq:
-                w.writerow(['模拟' if self.sim else self.group.currentData(),f[0],f[4],*f[3],*(['']*(4-len(f[3]))),*(f[5:] or ['',''])])
+            w.writerow(['来源','编号','状态','D1_nm','D2_nm','D3_nm','D4_nm','模拟ΔRH_%RH','模拟ΔT_°C','版本','SHA256','定位配置','方法','参考文件','设置ΔT_°C','试算ΔRH_%RH','试算ΔT_°C','残差RMS_pm','未补偿_%RH','说明'])
+            for i,f in enumerate(self.seq):
+                r,reason=self.estimate(i)
+                src = '模拟' if self.sim else self.group.currentData()
+                digest = '' if self.sim else self.data[src][i].digest
+                ref = self.seq[self.ref][0] if self.ref is not None else ''
+                dt = (0 if self.ref==i else self.dt.value()) if self.algorithm.currentIndex()==1 else ''
+                w.writerow([safe_field(src),safe_field(f[0]),f[4],*f[3],*(['']*(4-len(f[3]))),*(f[5:] or ['','']),VERSION,digest,
+                            '' if self.sim else self.profile.currentText(), '模拟' if self.sim else self.algorithm.currentText(),
+                            safe_field(ref),dt,*([r.rh,r.temp,r.rms,r.raw] if r else ['']*4),reason])
 
     def jump(self,url):
         self.mode(False)
@@ -389,8 +494,9 @@ class Window(QWidget):
             return
         if i==3:
             content = '第五章 V0.1　/　只读名义系数　/　未绑定实验批次<br><br>通道　　湿度 (pm/%RH)　　 温度 (pm/°C)<br>'
-            for r in rows('coefficients'):
-                content += f"<p>{r['channel']}　　　 {r['H']}　　　　　　 {r['T']}</p>"
+            for ch,(h,t) in zip('1234S',COEFF):
+                content += f'<p>{ch}　　　 {h}　　　　　　 {t}</p>'
+            content += '<p>在实验回放选择定位模板，选中两法一致的帧后点击设为参考。已知温差补偿以输入 ΔT 作用于整批非参考帧。四谷反演仅使用四个 MI 谷。未核实标定批次时只用于名义试算。</p>'
             content += 'S 通道温度系数仅供假设配对。'
         elif i==4:
             content = '批次索引 · 点击目录进入回放'

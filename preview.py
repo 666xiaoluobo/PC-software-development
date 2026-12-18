@@ -10,7 +10,7 @@ win.setAttribute(Qt.WA_DontShowOnScreen);win.show()
 def grab(name):
     app.processEvents()
     pix=win.grab()
-    pix.save(name+'.png')
+    pix.scaledToWidth(1440,Qt.SmoothTransformation).save(name+'.png')
 grab('monitor')
 for i in range(7):
     win.nav.setCurrentRow(i)
@@ -31,6 +31,24 @@ assert count==259
 win.group.setCurrentIndex(next(i for i,g in enumerate(win.data) if g.endswith('厚sio2/湿度-上升')))
 win.files.setCurrentRow(3)
 grab('replay')
+win.set_reference()
+assert win.ref==3
+win.algorithm.setCurrentIndex(2)
+win.files.setCurrentRow(2)
+assert '跨度' in win.estimate(2)[1]
+win.set_reference()
+win.files.setCurrentRow(1)
+assert win.estimate(1)[0] is not None
+grab('inversion')
+win.algorithm.setCurrentIndex(1)
+win.dt.setValue(2.5)
+assert win.estimate(1)[0].temp==2.5
+assert win.estimate(2)[0].temp==0
+assert win.estimate(0)[0] is None
+win.nav.setCurrentRow(4)
+from PySide6.QtCore import QUrl
+win.jump(QUrl("batch:0"))
+assert win.ref is None and win.group.currentIndex()==0
 with TemporaryDirectory() as tmp:
     for sim in [False,True]:
         win.mode(sim)

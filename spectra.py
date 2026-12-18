@@ -1,20 +1,16 @@
 from pathlib import Path
-import csv
-import hashlib
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 from library import scan
 
-def rows(name):
-    return [dict(channel=j,H=h,T=t) for j,(h,t) in zip("1234S",[(-837.7,-354.7),(-591.7,-253.6),(-590.6,-232.2),(-529.2,-222.7),(-128.2,70.18)])]
+from analysis_core import COEFF, track
 
-def prepare(sources):
-    return [(r.path.name,r.x,r.traces,np.array([]),r.error or "仅回放") for r in sources]
+def prepare(sources,profile):
+    return [(r.path.name,r.x,r.traces,z,status) for r,(z,status) in zip(sources,track(sources,profile))]
 
 def simulate():
-    # Synthetic resonance centers follow the nominal chapter 5 slopes.
-    K = np.array([[float(r['H']),float(r['T'])] for r in rows('coefficients')[:4]])
+    K = COEFF[:4]
     x = np.linspace(1220,1480,2001)
     seq = []
     for i in range(61):
