@@ -4,7 +4,21 @@ from PySide6.QtWidgets import *
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 import pyqtgraph as pg
-from spectra import read, simulate, rows, GROUPS, np
+from spectra import ROOT, simulate, rows, prepare, scan, np
+from PySide6.QtCore import QThread
+from PySide6.QtGui import QShortcut, QKeySequence
+from pathlib import Path
+from html import escape
+import os
+VERSION = '0.3.0'
+
+class Loader(QThread):
+    def run(self):
+        try:
+            self.result = scan(self.root)
+        except Exception as exc:
+            self.result = {},[(self.root,str(exc))]
+
 
 def button(label, action):
     b = QPushButton(label)
@@ -29,15 +43,17 @@ def title(box, text):
 class Window(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('光纤温湿度监测系统  ·  交互原型 V0.2.1')
+        self.setWindowTitle('光纤温湿度监测系统  ·  交互原型 V0.3.0')
         area = self.screen().availableGeometry()
         self.resize(min(1440,area.width()-18),min(880,area.height()-48))
-        self.data = read()
+        self.data = {}
+        self.rejected = []
+        self.worker = None
         self.model = simulate()
         self.timer = QTimer(self)
         self.timer.timeout.connect(lambda:self.step(1))
         self.dark = False
-        self.sim = False
+        self.sim = True
         root = QHBoxLayout(self)
         root.setContentsMargins(0,0,0,0)
         side = panel(root,name='rail')
@@ -47,13 +63,15 @@ class Window(QWidget):
         self.nav.setFixedWidth(130)
         self.nav.addItems(['01    监测主页','02    实验回放','03    光谱分析','04    参数标定','05    历史数据','06    设备管理','07    系统设置'])
         side.addWidget(self.nav)
-        side.addWidget(QLabel('  LOCAL    /    V0.2.1'))
+        side.addWidget(QLabel('  LOCAL    /    V0.3.0'))
         body = panel(root,1,name='base')
         head = panel(body,horizontal=True)
         title(head,'光纤温湿度监测系统')
         head.addStretch()
         self.local = button('实验回放',lambda:self.mode(False))
         self.fake = button('模拟采集',lambda:self.mode(True))
+        self.open_button = button('打开目录',self.open_root)
+        head.addWidget(self.open_button)
         head.addWidget(self.local)
         head.addWidget(self.fake)
         head.addWidget(button('GPIB · 未验证',lambda:self.nav.setCurrentRow(5)))
@@ -76,7 +94,11 @@ class Window(QWidget):
         bar = panel(plots,horizontal=True)
         bar.addWidget(button('☰  序列',lambda:self.drawer.setVisible(self.drawer.isHidden())))
         self.group = QComboBox()
-        self.group.addItems(GROUPS.values())
+        self.group.setMinimumContentsLength(15)
+        self.group.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.group.setMaximumWidth(340)
+        self.group.view().setMinimumWidth(530)
+        self.group.setMaxVisibleItems(14)
         bar.addWidget(self.group)
         bar.addStretch()
         self.info = QLabel()
@@ -98,11 +120,11 @@ class Window(QWidget):
             p.showGrid(x=True,y=True,alpha=.18)
             p.setMinimumSize(320,100)
         ctrl = panel(plots,horizontal=True)
-        ctrl.addWidget(button('上一帧',lambda:self.step(-1)))
+        ctrl.addWidget(button('上一帧',lambda:self.manual(-1)))
         self.play = button('播放',self.toggle)
         self.play.setObjectName('active')
         ctrl.addWidget(self.play)
-        ctrl.addWidget(button('下一帧',lambda:self.step(1)))
+        ctrl.addWidget(button('下一帧',lambda:self.manual(1)))
         self.seek = QSlider(Qt.Horizontal)
         ctrl.addWidget(self.seek,1)
         self.counter = QLabel()
@@ -135,6 +157,8 @@ class Window(QWidget):
         box.addWidget(self.note)
         box.addWidget(button('查看标定系数',lambda:self.nav.setCurrentRow(3)))
         self.details = QTextBrowser()
+        self.details.setOpenLinks(False)
+        self.details.anchorClicked.connect(self.jump)
         self.stack.addWidget(self.details)
         self.files.currentRowChanged.connect(self.render)
         self.seek.valueChanged.connect(self.files.setCurrentRow)
@@ -142,9 +166,59 @@ class Window(QWidget):
         self.group.currentIndexChanged.connect(self.reload)
         self.nav.currentRowChanged.connect(self.page)
         self.nav.setCurrentRow(0)
-        self.mode(False)
-        self.files.setCurrentRow(1)
+        self.mode(True)
         self.theme(False)
+        self.keys = []
+        for key,cmd in [('Space',self.toggle),('Ctrl+Right',lambda:self.step(1)),('Ctrl+Left',lambda:self.step(-1)),('Ctrl+O',self.open_root),('Ctrl+E',self.export)]:
+            shortcut=QShortcut(QKeySequence(key),self)
+            shortcut.activated.connect(lambda fn=cmd: fn() if self.stack.currentIndex()==0 or fn==self.open_root else None)
+            self.keys.append(shortcut)
+        self.seek.sliderPressed.connect(self.stop)
+        self.files.itemClicked.connect(lambda _:self.stop())
+        self.status=QLabel()
+        body.addWidget(self.status)
+        self.load_root(Path(os.environ.get("FIBER_DATA",ROOT/'数据')),True)
+
+    def closeEvent(self,event):
+        if self.worker and self.worker.isRunning():
+            self.worker.wait()
+        event.accept()
+
+    def open_root(self):
+        self.stop()
+        path=QFileDialog.getExistingDirectory(self,'选择本地光谱根目录')
+        if path:
+            self.load_root(Path(path))
+
+    def load_root(self,root,sync=False):
+        self.open_button.setEnabled(False)
+        self.status.setText('正在读取光谱…')
+        self.worker=Loader(self)
+        self.worker.root=root
+        if sync:
+            self.worker.run()
+            self.loaded()
+        else:
+            self.worker.finished.connect(self.loaded)
+            self.worker.start()
+
+    def loaded(self):
+        self.open_button.setEnabled(True)
+        data,rejected=self.worker.result
+        if not data:
+            self.status.setText(f'未找到四列光谱 · 跳过 {len(rejected)} 份 · 保留当前数据，请重新打开目录')
+            return
+        self.stop()
+        self.data,self.rejected=data,rejected
+        self.group.blockSignals(True)
+        self.group.clear()
+        for name,items in data.items():
+            self.group.addItem(f'{name}   ({len(items)})',name)
+        self.group.setCurrentIndex(next((i for i,g in enumerate(data) if g.endswith('厚sio2/湿度-上升')),0))
+        self.group.blockSignals(False)
+        self.mode(False)
+        self.status.setText(f'本地索引   {len(data)} 批  /  {sum(map(len,data.values()))} 份    ·    跳过 {len(rejected)} 份    |    空格 播放    Ctrl + ← / → 切帧    Ctrl + E 导出')
+        self.status.setToolTip(str(self.worker.root))
 
     def full(self):
         self.showNormal() if self.isFullScreen() else self.showFullScreen()
@@ -186,6 +260,9 @@ class Window(QWidget):
         self.render()
 
     def mode(self,sim):
+        if not sim and not self.data:
+            self.open_root()
+            return
         self.sim = sim
         self.nav.setCurrentRow(0)
         self.group.setVisible(not sim)
@@ -197,7 +274,8 @@ class Window(QWidget):
 
     def reload(self):
         self.stop()
-        self.seq = self.model if self.sim else self.data[list(GROUPS)[self.group.currentIndex()]]
+        self.seq = self.model if self.sim else prepare(self.data[self.group.currentData()])
+        self.group.setToolTip(self.group.currentText())
         self.files.clear()
         self.files.addItems([f[0] for f in self.seq])
         self.seek.setRange(0,len(self.seq)-1)
@@ -215,6 +293,10 @@ class Window(QWidget):
                 self.files.setCurrentRow(0)
             self.play.setText('暂停')
             self.timer.start()
+
+    def manual(self,delta):
+        self.stop()
+        self.step(delta)
 
     def step(self,delta):
         self.seek.setValue(self.seek.value()+delta)
@@ -248,9 +330,9 @@ class Window(QWidget):
                 tag.setPos(v,y)
         p.setXRange(x.min(),x.max(),padding=.01)
         p.setYRange(min(channels[j]),max(channels[j]),padding=.14)
-        self.state.setText(state+'   ·   '+str(len(z))+' 谷')
+        self.state.setText(state+(f'   ·   {len(z)} 谷' if len(z) else ''))
         self.values.setText('谷号            波长 / nm\n\n'+'\n\n'.join(f'D{k+1}             {v:.3f}' for k,v in enumerate(z)))
-        self.note.setText('模拟数据 · 读数为模型输入，谷位为设定中心。' if self.sim else '第五章 V0.1  /  五点均值定位、11 点拟合。\n\n未绑定有效标定与参考工况，暂不输出温湿度。')
+        self.note.setText('模拟数据 · 读数为模型输入，谷位为设定中心。' if self.sim else '本地实验回放。\n\n未绑定有效标定与参考工况，暂不输出温湿度。')
         for k,u in enumerate([' %RH',' °C']):
             self.metrics[k].setText((f'{f[5+k]:+.2f}' if self.sim else '—')+u)
         t = self.trend
@@ -263,8 +345,9 @@ class Window(QWidget):
             for k,color in enumerate([self.accent,'#e5842a']):
                 t.plot(ids,[r[5+k] for r in self.seq[:i+1]],pen=pg.mkPen(color,width=2))
         else:
-            ref = next(r[3][0] for r in self.seq if len(r[3]))
-            diff = [r[3][0]-ref if len(r[3]) else np.nan for r in self.seq[:i+1]]
+            self.trendlabel.setText('归一化光谱最低值   /   按文件顺序')
+            t.setLabel('left','dB')
+            diff = [min(r[2][0]) for r in self.seq[:i+1]]
             t.plot(ids,diff,pen=pg.mkPen(self.accent,width=2),symbol='o',symbolSize=6,symbolBrush=self.accent,connect='finite')
         t.setXRange(1,len(self.seq),padding=.02)
         t.enableAutoRange('y')
@@ -285,14 +368,19 @@ class Window(QWidget):
             w = csv.writer(out)
             w.writerow(['来源','编号','状态','D1_nm','D2_nm','D3_nm','D4_nm','模拟ΔRH_%RH','模拟ΔT_°C'])
             for f in self.seq:
-                w.writerow(['模拟' if self.sim else self.group.currentText(),f[0],f[4],*f[3],*(['']*(4-len(f[3]))),*(f[5:] or ['',''])])
+                w.writerow(['模拟' if self.sim else self.group.currentData(),f[0],f[4],*f[3],*(['']*(4-len(f[3]))),*(f[5:] or ['',''])])
+
+    def jump(self,url):
+        self.mode(False)
+        self.group.setCurrentIndex(int(url.path()))
+        self.nav.setCurrentRow(1)
 
     def page(self,i):
         self.stop()
         self.stack.setCurrentIndex(int(i>=3))
         if i<3:
             self.drawer.setVisible(i==1)
-            if i==1 and self.sim:
+            if i==1 and self.sim and self.data:
                 self.mode(False)
                 self.nav.setCurrentRow(1)
             if i==2:
@@ -305,13 +393,14 @@ class Window(QWidget):
                 content += f"<p>{r['channel']}　　　 {r['H']}　　　　　　 {r['T']}</p>"
             content += 'S 通道温度系数仅供假设配对。'
         elif i==4:
-            content = '本地光谱索引　/　第五章已校验的 40 份原谱'
-            for group,seq in self.data.items():
-                content += '<h3>'+GROUPS[group]+'</h3>'+'<br>'.join(r[0]+'　　　　 '+r[4] for r in seq)
+            content = '批次索引 · 点击目录进入回放'
+            for idx,(group,seq) in enumerate(self.data.items()):
+                content += f'<p><a href="batch:{idx}">{escape(group)}</a>　{len(seq)} 份</p>'
+            content += '<hr>已跳过'+''.join(f'<p>{escape(str(p.name))}　{escape(reason)}</p>' for p,reason in self.rejected)
         elif i==5:
             content = '本地文件　　可用<p>模拟采集　　离线合成 61 帧，使用 MI 名义系数</p><hr><h3>GPIB　/　未实机验证</h3>Agilent 86142B　　GPIB0::23::INSTR（示例地址）<p>当前原型不向设备发送命令。</p>'
         else:
-            content = '主题　　通过顶部按钮切换浅色与深色<p>全屏　　F11 切换，Esc 退出</p><p>回放速度　　1× 每秒显示一帧，仅控制展示节奏。</p><p>数据源　　第五章 manifest.csv 及 features.csv，启动时校验原谱 SHA-256。</p>'
+            content = '主题　　通过顶部按钮切换浅色与深色<p>全屏　　F11 切换，Esc 退出</p><p>回放速度　　1× 每秒显示一帧，仅控制展示节奏。</p><p>数据源　　自动扫描本地目录，波长单位 m。Ctrl + O 更换目录。</p>'
         self.details.setHtml('<h2>'+self.nav.item(i).text()+'</h2><hr><br>'+content)
 
 if __name__=='__main__':

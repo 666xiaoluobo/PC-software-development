@@ -16,14 +16,19 @@ for i in range(7):
     win.nav.setCurrentRow(i)
     app.processEvents()
 win.nav.setCurrentRow(1)
-for j in range(4):
+assert len(win.data)==31
+count=0
+for j in range(len(win.data)):
     win.group.setCurrentIndex(j)
     for i in range(len(win.seq)):
         win.files.setCurrentRow(i)
         assert win.seek.value()==i
+        assert win.info.text().startswith(win.seq[i][0])
+        count+=1
     for k in [1,2,0]:
         win.channel.setCurrentIndex(k)
-win.group.setCurrentIndex(0)
+assert count==259
+win.group.setCurrentIndex(next(i for i,g in enumerate(win.data) if g.endswith('厚sio2/湿度-上升')))
 win.files.setCurrentRow(3)
 grab('replay')
 with TemporaryDirectory() as tmp:

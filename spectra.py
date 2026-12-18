@@ -4,36 +4,13 @@ import hashlib
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = ROOT / '02_论文正文' / '第五章_计算V0.1'
-GROUPS = {'U':'MI  ·  厚膜升湿','D':'MI  ·  厚膜降湿','M':'MI  ·  薄膜湿度','L':'LPFG  ·  湿度'}
+from library import scan
 
 def rows(name):
-    with (BASE / (name+'.csv')).open(encoding='utf-8-sig') as f:
-        return list(csv.DictReader(f))
+    return [dict(channel=j,H=h,T=t) for j,(h,t) in zip("1234S",[(-837.7,-354.7),(-591.7,-253.6),(-590.6,-232.2),(-529.2,-222.7),(-128.2,70.18)])]
 
-def key(r):
-    return r['group'], int(r['n'])
-
-def read():
-    frames = {g:[] for g in GROUPS}
-    checks = {key(r):r['pass_grid']=='True' for r in rows('consistency')}
-    peaks = {}
-    for r in rows('features'):
-        if r['smooth']=='5' and r['width']=='11':
-            peaks.setdefault(key(r), []).append(float(r['nm']))
-    for r in rows('manifest'):
-        g,n = key(r)
-        path = ROOT / r['path']
-        if hashlib.sha256(path.read_bytes()).hexdigest() != r['sha256']:
-            raise ValueError(f'原谱校验失败 {path}')
-        x,a,b,c = np.loadtxt(path,delimiter=',',skiprows=1).T
-        x *= 1e9
-        z = np.array(peaks.get((g,n),[]))
-        state = {True:'两法一致',False:'定位分歧',None:'单法定位'}[checks.get((g,n))]
-        if np.any(np.diff(x)<=0):
-            state,z = '重复波长',np.array([])
-        frames[g].append((path.name,x,[c,a,b],z,state))
-    return frames
+def prepare(sources):
+    return [(r.path.name,r.x,r.traces,np.array([]),r.error or "仅回放") for r in sources]
 
 def simulate():
     # Synthetic resonance centers follow the nominal chapter 5 slopes.
