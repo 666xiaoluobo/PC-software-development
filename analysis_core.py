@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import numpy as np
 
-VERSION = '0.5.0'
+VERSION = '0.6.0'
 COEFF = np.array([[-837.7,-354.7],[-591.7,-253.6],[-590.6,-232.2],[-529.2,-222.7],[-128.2,70.18]])
 PROFILES = {
     '仅回放': ([],0),
@@ -18,7 +18,7 @@ def guess(folder):
     return next((i for i,s in enumerate(SUFFIX) if i and folder.endswith(s)),0)
 
 
-def locate(x,y,seeds,half,smooth):
+def locate(x,y,seeds,half,smooth,details=None):
     if len(x)<11 or len(x)!=len(y) or not np.isfinite([x,y]).all() or np.any(np.diff(x)<=0):
         return [],'grid'
     score = np.convolve(y,np.ones(smooth)/smooth,mode='same')
@@ -38,22 +38,27 @@ def locate(x,y,seeds,half,smooth):
         offset = -b/(2*a)
         if not u[0]<=offset<=u[-1]:
             return [],'vertex'
+        if details is not None:
+            details.append((float(seed),half,idx))
         result.append(x[idx]+offset)
     if np.any(np.diff(result)<=0):
         return [],'order'
     return np.array(result),'ok'
 
 
-def track(sources,profile):
+def track(sources,profile,windows=None):
     seeds,half = PROFILES[profile]
     previous = {1:seeds,5:seeds}
     for source in sources:
+        detail=[]
+        if windows is not None:
+            windows.append(detail)
         if source.error or not seeds:
             yield np.array([]),source.error or '仅回放'
             continue
         both = {}
         for smooth in previous:
-            peaks,status = locate(source.x,source.traces[0],previous[smooth],half,smooth)
+            peaks,status = locate(source.x,source.traces[0],previous[smooth],half,smooth,detail if smooth==5 else None)
             if status=='ok':
                 previous[smooth]=peaks
                 both[smooth]=peaks

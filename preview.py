@@ -3,6 +3,11 @@ import csv
 os.environ['QT_QPA_PLATFORM']='windows'
 from main import *
 from tempfile import TemporaryDirectory
+exceptions=[]
+def capture_error(*exc):
+    exceptions.append(exc)
+    sys.__excepthook__(*exc)
+sys.excepthook=capture_error
 app=QApplication([])
 app.setFont(QFont('Microsoft YaHei UI',10))
 tmp_home=TemporaryDirectory()
@@ -15,7 +20,7 @@ def grab(name):
     pix=win.grab()
     pix.scaledToWidth(1440,Qt.SmoothTransformation).save(name+'.png')
 grab('monitor')
-for i in range(7):
+for i in range(8):
     win.nav.setCurrentRow(i)
     app.processEvents()
 win.nav.setCurrentRow(1)
@@ -34,6 +39,21 @@ assert count==259
 win.group.setCurrentIndex(next(i for i,g in enumerate(win.data) if g.endswith('厚sio2/湿度-上升')))
 win.files.setCurrentRow(3)
 grab('replay')
+win.nav.setCurrentRow(2)
+win.inspector.pin()
+win.files.setCurrentRow(2)
+win.inspector.focus.setCurrentIndex(2)
+win.inspector.zoom.setCurrentIndex(1)
+grab('analysis')
+assert len(win.inspector.lines)==3
+out=Path(os.getenv('FIBER_SAMPLE',tmp_home.name))
+win.inspector.save(out/'fit.png')
+win.inspector.save(out/'fit.pdf')
+assert (out/'fit.pdf').read_bytes().startswith(b'%PDF')
+from PySide6.QtGui import QImage
+assert QImage(str(out/'fit.png')).width()==1890
+win.nav.setCurrentRow(1)
+win.files.setCurrentRow(3)
 win.set_reference()
 assert win.ref==3
 win.algorithm.setCurrentIndex(2)
@@ -100,8 +120,40 @@ for i in range(23): win.step(1)
 assert not win.timer.isActive()
 win.nav.setCurrentRow(1)
 assert not win.sim
+win.nav.setCurrentRow(6)
+win.settings.limits[0].setValue(1.25)
+dialog=Simulation(win)
+dialog.fields['period'].setValue(250)
+assert dialog.config()['period']==250
+dialog.close()
+win.settings.dpi.setCurrentText('600')
+win.settings.apply()
+grab('settings')
+win.sim_config={**win.sim_config,'wave':'阶跃','fault':'D3 失谷','period':500,'noise':.05}
+win.model=simulate(win.sim_config)
+win.mode(True)
+win.files.setCurrentRow(30)
+assert win.timer.interval()==500
+assert '失谷' in win.badge.toolTip()
+win.files.setCurrentRow(46)
+grab('scenario')
+win.inspector.save(out/'trend.png',True)
+assert QImage(str(out/'trend.png')).width()==3780
+snap=win.snapshot()
+win.mode(False)
+win.restore(snap)
+assert win.sim_config['period']==500 and win.seq[30][4]=='D3 失谷'
+win.nav.setCurrentRow(7)
+win.alarms.search.setText('失谷')
+assert win.alarms.rows
+win.alarms.grid.setCurrentCell(0,0)
+win.alarms.ack()
+assert win.alarms.rows[0][-1]
+win.alarms.search.clear()
+grab('alarms')
 win.close()
 again=Window()
+assert again.dark and again.journal.prefs["rh"]==1.25
 again.nav.setCurrentRow(4)
 assert again.history.snapshot[2][20]==24.7
 again.restore(again.history.snapshot)
@@ -128,4 +180,5 @@ again.calibration.activate()
 assert again.k[0,0]==-800
 again.close()
 tmp_home.cleanup()
+assert not exceptions
 print('OK')
