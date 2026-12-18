@@ -1,9 +1,12 @@
 import os
+import csv
 os.environ['QT_QPA_PLATFORM']='windows'
 from main import *
 from tempfile import TemporaryDirectory
 app=QApplication([])
 app.setFont(QFont('Microsoft YaHei UI',10))
+tmp_home=TemporaryDirectory()
+os.environ['FIBER_HOME']=tmp_home.name
 win=Window()
 win.resize(1440,880)
 win.setAttribute(Qt.WA_DontShowOnScreen);win.show()
@@ -45,7 +48,41 @@ win.dt.setValue(2.5)
 assert win.estimate(1)[0].temp==2.5
 assert win.estimate(2)[0].temp==0
 assert win.estimate(0)[0] is None
+win.algorithm.setCurrentIndex(3)
+assert '参考帧温度缺失' in win.estimate(1)[1]
+editor=TemperatureEditor(win)
+editor.populate({'2.csv':24.7,'3.csv':22.1})
+editor.apply()
+win.render()
+assert abs(win.estimate(1)[0].temp-2.6)<1e-8
+assert '本帧温度缺失' in win.estimate(3)[1]
+win.files.setCurrentRow(1)
+win.set_reference()
+assert abs(win.estimate(2)[0].temp+2.6)<1e-8
+win.files.setCurrentRow(2)
+win.set_reference()
+win.files.setCurrentRow(1)
+baseline=win.estimate(1)[0].rh
+win.nav.setCurrentRow(3)
+cal=win.calibration
+cal.name.setText('回归测试 · 临时配置')
+cal.grid.item(0,1).setText('-800')
+cal.save()
+assert win.cal_id>0 and win.estimate(1)[0].rh!=baseline
+grab('calibration')
+win.nav.setCurrentRow(1)
+grab('temperature')
+win.archive()
 win.nav.setCurrentRow(4)
+assert win.history.snapshot[2][20]==24.7
+win.history.filter.setCurrentIndex(1)
+assert win.history.frames.rowCount()==2
+win.history.filter.setCurrentIndex(0)
+grab('history')
+win.history.query.setText('不存在的记录')
+assert not win.history.snapshot
+win.history.query.clear()
+assert len(win.history.snapshot)==12
 from PySide6.QtCore import QUrl
 win.jump(QUrl("batch:0"))
 assert win.ref is None and win.group.currentIndex()==0
@@ -63,4 +100,32 @@ for i in range(23): win.step(1)
 assert not win.timer.isActive()
 win.nav.setCurrentRow(1)
 assert not win.sim
+win.close()
+again=Window()
+again.nav.setCurrentRow(4)
+assert again.history.snapshot[2][20]==24.7
+again.restore(again.history.snapshot)
+assert again.ref==2 and again.algorithm.currentIndex()==3
+assert again.cal_id==1 and abs(again.estimate(1)[0].temp-2.6)<1e-8
+assert again.estimate(1)[0].rh==again.history.snapshot[2][15]
+again.algorithm.setCurrentIndex(1)
+again.dt.setValue(-1.75)
+snap=again.snapshot()
+again.mode(True)
+again.restore(snap)
+assert again.dt.value()==-1.75 and again.estimate(1)[0].temp==-1.75
+snap[1][10]='bad'
+try:
+    again.restore(snap)
+except ValueError:
+    pass
+else:
+    raise AssertionError('hash mismatch accepted')
+again.nav.setCurrentRow(3)
+assert again.calibration.versions.count()==2
+again.calibration.versions.setCurrentIndex(1)
+again.calibration.activate()
+assert again.k[0,0]==-800
+again.close()
+tmp_home.cleanup()
 print('OK')

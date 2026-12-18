@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import numpy as np
 
-VERSION = '0.4.0'
+VERSION = '0.5.0'
 COEFF = np.array([[-837.7,-354.7],[-591.7,-253.6],[-590.6,-232.2],[-529.2,-222.7],[-128.2,70.18]])
 PROFILES = {
     '仅回放': ([],0),
@@ -75,13 +75,16 @@ class Result:
     raw: float
 
 
-def solve(current,reference,dt=None):
+def solve(current,reference,dt=None,coeff=None):
     v,ref = np.asarray(current),np.asarray(reference)
     if v.shape!=ref.shape or v.shape not in [(1,),(4,)] or not np.isfinite([v,ref]).all():
         raise ValueError('输入要求一谷或四谷，且与参考一致')
     if np.any(np.diff(v)<=0) or np.any(np.diff(ref)<=0):
         raise ValueError('波谷次序错误')
     k = COEFF[:4] if len(v)==4 else COEFF[4:]
+    if coeff is not None:
+        from records import check_matrix
+        k = check_matrix(coeff,len(v))
     shift = (v-ref)*1000
     h = k[:,0]
     raw = h@shift/(h@h)
