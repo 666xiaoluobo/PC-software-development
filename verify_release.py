@@ -39,6 +39,10 @@ def verify(full,exe):
         if skips:
             raise RuntimeError('完整验收要求第五章本地归档，请核对工作目录')
         env['FIBER_DATA']=str(BASE.parent/'数据')
+        from library import scan
+        from review import review
+        data,_=scan(BASE.parent/'数据')
+        record(review(data,out/'全库复核.zip',BASE.parent/'02_论文正文/第五章_计算V0.1/manifest.csv'))
         run([sys.executable,str(BASE/'preview.py')],out)
         record('完整界面回归通过，覆盖 31 批 259 份光谱、通信故障、算法切换、数据库重启及 PDF 分页。')
     else:

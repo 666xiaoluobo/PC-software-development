@@ -76,10 +76,19 @@ class Window(QWidget):
         self.timer.timeout.connect(lambda:self.step(1))
         self.dark=self.journal.prefs['dark']
         self.sim = True
-        root = QHBoxLayout(self)
+        outer=QVBoxLayout(self)
+        outer.setContentsMargins(0,0,0,0)
+        self.viewport=QScrollArea()
+        self.viewport.setFrameShape(QFrame.NoFrame)
+        self.viewport.setWidgetResizable(True)
+        outer.addWidget(self.viewport)
+        workspace=QWidget()
+        self.viewport.setWidget(workspace)
+        root = QHBoxLayout(workspace)
+        root.setSizeConstraint(QLayout.SetMinimumSize)
         root.setContentsMargins(0,0,0,0)
         side = panel(root,name='rail')
-        title(side,'∿  光纤传感')
+        title(side,'光纤传感')
         side.addSpacing(10)
         self.nav = QListWidget()
         self.nav.setFixedWidth(130)
@@ -297,8 +306,10 @@ class Window(QWidget):
             return
         compact=self.width()<1360 or self.height()<800
         self.brand.setText('光纤监测' if compact else '光纤温湿度监测系统')
+        small=self.height()<690
+        self.nav.setIconSize(QSize(17,17) if small else QSize(21,21))
         self.nav.setFixedWidth(116 if compact else 130)
-        self.nav.setStyleSheet('QListWidget::item {padding:6px 3px;}' if compact else '')
+        self.nav.setStyleSheet('QListWidget::item {padding:3px 2px;}' if small else 'QListWidget::item {padding:6px 3px;}' if compact else '')
         self.drawer.setFixedWidth(135 if compact else 192)
 
     def export_report(self):
@@ -398,6 +409,9 @@ class Window(QWidget):
         QTableWidget {{gridline-color:{line};alternate-background-color:{bg};selection-background-color:#1464cd;selection-color:white;}}
         QHeaderView::section,QTabBar::tab {{background:{bg};color:{ink};border:0;padding:8px;}}
         QTabBar::tab:selected {{background:#1464cd;color:white;}}
+        QToolTip {{background:{card};color:{ink};padding:6px;border:1px solid {line};}}
+        QComboBox:focus,QLineEdit:focus,QPushButton:focus,QDoubleSpinBox:focus,QSpinBox:focus {{border:1px solid {accent};}}
+        QPushButton:pressed {{background:#0c4f9b;color:white;}}
         QPushButton:disabled {{color:#8394aa;}}
         QPushButton,QComboBox {{padding:6px 8px;border:1px solid {line};border-radius:6px;}}
         QComboBox QAbstractItemView {{background:{card};}}
@@ -850,6 +864,10 @@ class Window(QWidget):
 if __name__=='__main__':
     app = QApplication(sys.argv)
     app.setFont(QFont('Microsoft YaHei UI',10))
+    from branding import launch_screen
+    splash=launch_screen(app,VERSION) if '--smoke-test' not in sys.argv else None
     win = Window()
     win.show()
+    if splash:
+        splash.finish(win)
     sys.exit(app.exec())

@@ -31,7 +31,7 @@ def release_evidence(out):
     out=Path(out)
     files={}
     for file in out.iterdir():
-        if file.suffix in ('.pdf','.png','.csv') or file.name in ('测试记录.md','pytest.xml'):
+        if file.suffix in ('.pdf','.png','.csv') or file.name in ('测试记录.md','pytest.xml','全库复核.zip'):
             files['验收/'+file.name]=file
     for scene in ('simulation','local'):
         pdf=out/scene/'test.pdf'

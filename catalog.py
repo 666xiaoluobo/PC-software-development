@@ -88,7 +88,7 @@ class Catalog(QWidget):
         self.search=QLineEdit()
         self.search.setPlaceholderText('检索目录、文件、样品、工况、日期、哈希')
         self.state=combo(['全部状态',*STATES],'全部状态')
-        line(box,self.search,self.state,action('导入台账',self.load_csv),action('导出全部',self.save_csv))
+        line(box,self.search,self.state,action('导入台账',self.load_csv),action('导出全部',self.save_csv),action('全库复核',self.review))
         self.grid=table(['相对目录','文件','点数','定位模板','样品','工况','实验日期','标定适用性'])
         for i in (1,2,3,6,7):
             self.grid.horizontalHeader().setSectionResizeMode(i,QHeaderView.ResizeToContents)
@@ -167,6 +167,26 @@ class Catalog(QWidget):
         if dlg.exec():
             self.refresh()
             self.w.render()
+
+    def review(self):
+        from review import review
+        from PySide6.QtWidgets import QApplication,QMessageBox
+        if not self.w.data:
+            warning(self,ValueError('请先加载光谱目录'))
+            return
+        manifest,_=QFileDialog.getOpenFileName(self,'可选对照清单 · 取消则仅分析已加载光谱','manifest.csv','CSV (*.csv)')
+        path,_=QFileDialog.getSaveFileName(self,'全部批次 · 使用默认模板和名义系数','全库复核.zip','ZIP (*.zip)')
+        if not path:
+            return
+        try:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                summary=review(self.w.data,path,manifest)
+            finally:
+                QApplication.restoreOverrideCursor()
+            QMessageBox.information(self,'已导出全库复核',summary+'\n模拟检出率仅用于算法评估，未更改门限。')
+        except Exception as exc:
+            warning(self,exc)
 
     def save_csv(self):
         path,_=QFileDialog.getSaveFileName(self,'导出全部光谱台账','catalog.csv','CSV (*.csv)')

@@ -76,6 +76,17 @@ win.register.export(out/'catalog.csv')
 win.catalog.search.setText('厚sio2/湿度-上升')
 assert len(win.catalog.keys)==11
 grab('catalog')
+from unittest.mock import patch
+with patch.object(QFileDialog,'getOpenFileName',return_value=('','')), \
+     patch.object(QFileDialog,'getSaveFileName',return_value=(str(out/'review-ui.zip'),'')), \
+     patch.object(QMessageBox,'information') as done:
+    win.catalog.review()
+    assert '259 份' in done.call_args.args[2]
+win.resize(920,500)
+app.processEvents()
+assert win.viewport.verticalScrollBar().maximum()>0
+win.resize(1440,880)
+app.processEvents()
 win.catalog.grid.setCurrentCell(1,0)
 win.catalog.open()
 assert win.files.currentRow()==1
