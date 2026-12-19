@@ -166,11 +166,11 @@ class Calibration(QWidget):
         self.versions.setCurrentIndex(max(0,self.versions.findData(w.cal_id)))
         self.versions.blockSignals(False)
         self.select()
-        if w.sim or w.profile.currentIndex()==0:
-            self.feedback.setText('请先在实验回放中选择定位模板。模拟采集始终使用名义系数。')
+        if w.sim or w.profile.currentIndex()==0 or (w.tracks and not w.tracks.mapping):
+            self.feedback.setText('请选择定位模板或先完成四谷映射。模拟采集始终使用名义系数。')
         for widget in [self.grid,self.name,self.versions,*self.findChildren(QPushButton)]:
             if not isinstance(widget,QPushButton) or widget.text()!='返回回放':
-                widget.setEnabled(not w.sim and w.profile.currentIndex()!=0)
+                widget.setEnabled(not w.sim and w.profile.currentIndex()!=0 and not (w.tracks and not w.tracks.mapping))
 
     def select(self,*_):
         self.apply_button.setEnabled(True)

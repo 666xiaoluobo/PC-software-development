@@ -77,3 +77,18 @@ def fit_batch(seq,known,axis,simulation=False):
 
 def rank(dips,coeff,axis):
     return sorted(dips,key=lambda k:-abs(coeff[k,axis]))
+
+
+def fit_tracks(tracks,known,axis):
+    """Each P track gets its own eligible samples, independent of other missing dips."""
+    results=[]
+    for k in range(tracks.count):
+        samples=[(s.path.name,None,None,[f[k].nm],f[k].status)
+                 for s,f in zip(tracks.sources,tracks.frames) if k in f]
+        try:
+            fit=fit_batch(samples,known,axis)[0]
+        except ValueError:
+            continue
+        fit.dip=k
+        results.append(fit)
+    return sorted(results,key=lambda f:-abs(f.slope))

@@ -16,7 +16,7 @@ DEFAULTS=dict(dark=False,root='',speed=1,dpi=300,rh=0.,temp=0.,rms=0.,gate_rms=0
 
 def issues(state,reason,values,rms,prefs):
     out=[]
-    if state not in ('仅回放','两法一致','模型设定'):
+    if state not in ('仅回放','两法一致','模型设定','全谱跟踪'):
         out.append(state)
     if any(v in reason for v in ('缺失','超出','拦截','不适用')):
         out.append(reason)

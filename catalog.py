@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from editors import action,line,table,fill,warning
 from monitoring import combo
 from records import export_rows,parse_table
-from analysis_core import guess,PROFILES
+from tracking import AUTO
 
 HEAD=['批次','文件','SHA256','样品','工况','实验日期','标定适用性','依据']
 STATES=['待核实','已核实适用','不适用']
@@ -89,7 +89,7 @@ class Catalog(QWidget):
         self.search.setPlaceholderText('检索目录、文件、样品、工况、日期、哈希')
         self.state=combo(['全部状态',*STATES],'全部状态')
         line(box,self.search,self.state,action('导入台账',self.load_csv),action('导出全部',self.save_csv),action('全库复核',self.review))
-        self.grid=table(['相对目录','文件','点数','定位模板','样品','工况','实验日期','标定适用性'])
+        self.grid=table(['相对目录','文件','点数','默认定位','样品','工况','实验日期','标定适用性'])
         for i in (1,2,3,6,7):
             self.grid.horizontalHeader().setSectionResizeMode(i,QHeaderView.ResizeToContents)
         box.addWidget(self.grid)
@@ -114,7 +114,7 @@ class Catalog(QWidget):
             if term not in ' '.join(key+values).lower():
                 continue
             self.keys.append(key)
-            rows.append([*key[:2],len(r.x),list(PROFILES)[guess(r.path.parent.as_posix())],*values[:4]])
+            rows.append([*key[:2],len(r.x),AUTO,*values[:4]])
         self.grid.blockSignals(True)
         fill(self.grid,rows)
         self.grid.setCurrentCell(0 if rows else -1,0)

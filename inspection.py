@@ -45,6 +45,8 @@ class Inspector(QWidget):
     def marker(self,i,k,v):
         w=self.w
         _,x,traces=w.seq[i][:3]
+        if w.tracks:
+            return w.tracks.frames[i][k].db
         if w.sim:
             return np.interp(v,x,traces[0])
         idx=w.windows[i][k][2]
@@ -57,7 +59,9 @@ class Inspector(QWidget):
         name,x,channels,z=w.seq[i][:4]
         y=channels[j]
         self.lines=[(name,x,y,COLORS[0],False)]
-        self.marks=[] if j else [(f'D{k+1}',v,self.marker(i,k,v)) for k,v in enumerate(z)]
+        peaks=w.peaks(i)
+        prefix='P' if w.tracks else 'D'
+        self.marks=[] if j else [(prefix+str(k+1),v,self.marker(i,k,v)) for k,v in peaks.items()]
         self.focus.setEnabled(not j)
         if w.nav.currentRow()!=2:
             return
@@ -69,10 +73,10 @@ class Inspector(QWidget):
             p.plot(f[1],f[2][j],pen=pg.mkPen(color,width=1.6))
             self.lines.append((f[0],f[1],f[2][j],color,False))
         k=self.focus.currentIndex()-1 if not j else -1
-        self.zoom.setEnabled(0<=k<len(z))
+        self.zoom.setEnabled(k in peaks)
         self.status.setText(f'已固定 {len(self.pins)} / 3')
         self.status.setToolTip(' · '.join(w.seq[n][0] for n in self.pins))
-        if k<0 or k>=len(z):
+        if k not in peaks:
             if k>=0:
                 self.status.setText('该谷未定位')
             ax=np.concatenate([r[1] for r in self.lines])
@@ -80,7 +84,15 @@ class Inspector(QWidget):
             p.setXRange(min(ax),max(ax),padding=.01)
             p.setYRange(min(ay),max(ay),padding=.14)
         else:
-            if w.sim:
+            if w.tracks:
+                dip=w.tracks.frames[i][k]
+                seed,half,idx=dip.nm,dip.half,dip.index
+                if dip.status.startswith('粗定位'):
+                    self.status.setText(dip.status)
+                    p.setXRange(seed-half,seed+half,padding=.03)
+                    self.marks=[self.marks[list(peaks).index(k)]]
+                    return
+            elif w.sim:
                 seed,half,idx=z[k],5,np.argmin(abs(x-z[k]))
             else:
                 seed,half,idx=w.windows[i][k]
@@ -105,7 +117,7 @@ class Inspector(QWidget):
             visible=[b[(a>=seed-half)&(a<=seed+half)] for _,a,b,_,_ in self.lines]
             vals=np.concatenate(visible)
             p.setYRange(min(vals),max(vals),padding=.2)
-            self.marks=[self.marks[k]]
+            self.marks=[self.marks[list(peaks).index(k)]]
         legend='   '.join(f'<span style="color:{color if pos else w.accent}">━ {escape(label[:12])}</span>'
                           for pos,(label,_,_,color,_) in enumerate(self.lines))
         w.caption.setToolTip('  /  '.join(f'{i+1}  {r[0]}' for i,r in enumerate(self.lines)))
@@ -122,7 +134,7 @@ class Inspector(QWidget):
             args=(title,p.getAxis('bottom').labelText,p.getAxis('left').labelText,p.viewRange(),lines,[])
         else:
             label=('模拟光谱' if w.sim else '实验光谱')+'  /  Trace '+'CAB'[j]
-            if w.nav.currentRow()==2 and self.focus.currentIndex() and not j and self.focus.currentIndex()<=len(w.seq[i][3]):
+            if w.nav.currentRow()==2 and self.focus.currentIndex() and not j and self.focus.currentIndex()-1 in w.peaks(i):
                 label+='  /  '+self.focus.currentText()
             args=(label,'波长 (nm)','功率 (dBm)' if j else '归一化光谱 (dB)',w.chart.viewRange(),self.lines,self.marks)
         if not any(np.isfinite(r[2]).any() for r in args[-2]):

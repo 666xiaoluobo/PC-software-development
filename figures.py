@@ -52,14 +52,20 @@ def paint(p,title,xlabel,ylabel,bounds,series,marks):
     p.rotate(-90)
     text(-310,-24,620,48,ylabel)
     p.restore()
-    width=1420/max(1,len(series))
+    columns=min(12,max(1,len(series))) if len(series)>8 else max(1,len(series))
+    width=1420/columns
+    multiple=len(series)>columns
     for idx,(name,x,y,color,dots) in enumerate(series):
         if not len(x):
             continue
-        left=100+idx*width
+        left=100+(idx%columns)*width
+        ykey=(88+33*(idx//columns)) if multiple else 110
+        if multiple and idx>=columns*2:
+            ykey=None
         p.setPen(QPen(QColor(color),5))
-        p.drawLine(QPointF(left,110),QPointF(left+46,110))
-        text(left+48,85,width-52,50,name)
+        if ykey is not None:
+            p.drawLine(QPointF(left,ykey),QPointF(left+30,ykey))
+            text(left+31,ykey-20,width-32,40,name.split()[0] if multiple else name)
         p.save()
         p.setClipRect(box)
         path=QPainterPath()

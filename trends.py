@@ -1,3 +1,4 @@
+from dipfit import fit_tracks
 """Explicit metric selection and synchronized dip overlays."""
 import numpy as np
 import pyqtgraph as pg
@@ -28,14 +29,9 @@ class Trends:
         self.choose.setMenu(self.menu)
         heading.addWidget(self.choose)
         self.checks=[]
-        for i in range(4):
-            item=self.menu.addAction(f'D{i+1}')
-            item.setCheckable(True)
-            item.setChecked(True)
-            item.toggled.connect(w.render)
-            self.checks.append(item)
-        self.menu.addSeparator()
+        self.divider=self.menu.addSeparator()
         self.menu.addAction('全部谷位',self.all_dips)
+        self.menu.addAction('清空勾选',self.clear_dips)
         self.menu.addSeparator()
         self.order=QActionGroup(self.menu)
         for label in ('按湿度灵敏度排序','按温度灵敏度排序'):
@@ -54,12 +50,39 @@ class Trends:
         heading.addWidget(self.info,1)
         self.metric.currentIndexChanged.connect(w.render)
 
+    def reset_tracks(self,prefix,n):
+        for old in self.checks:
+            self.menu.removeAction(old)
+            old.deleteLater()
+        self.checks=[]
+        self.prefix=prefix
+        for i in range(n):
+            item=self.menu.addAction(prefix+str(i+1))
+            self.menu.insertAction(self.divider,item)
+            item.setCheckable(True)
+            item.setChecked(True)
+            item.toggled.connect(self.w.render)
+            self.checks.append(item)
+
     def color(self,k):
+        if k>=4:
+            from PySide6.QtGui import QColor
+            return QColor.fromHsv((k*137+121)%360,185,235 if self.w.dark else 167).name()
         return (['#56baff','#ffad64','#48d6a3','#cb9cff'] if self.w.dark else COLORS)[k]
+
+    def clear_dips(self):
+        for item in self.checks:
+            item.blockSignals(True)
+            item.setChecked(False)
+            item.blockSignals(False)
+        self.w.render()
 
     def all_dips(self):
         for item in self.checks:
+            item.blockSignals(True)
             item.setChecked(True)
+            item.blockSignals(False)
+        self.w.render()
 
     def details(self):
         self.w.stop()
@@ -143,9 +166,12 @@ class Trends:
         rows=seq[:i+1]
         ids=np.arange(i+1)*w.sim_config['period']/1000 if w.sim else np.arange(1,i+2)
         selected=[k for k,c in enumerate(self.checks) if c.isChecked()]
-        colors=[self.color(k) for k in range(4)]
+        prefix=self.prefix
+        colors=[self.color(k) for k in range(max(4,len(self.checks)))]
+        def ink(k):
+            return COLORS[k] if k<4 else self.color(k)
         def legend(dips):
-            return ' &nbsp;'.join(f'<span style="color:{colors[k]}">{"● " if j==0 else ""}D{k+1}</span>' for j,k in enumerate(dips))
+            return ' &nbsp;'.join(f'<span style="color:{colors[k]}">{"● " if j==0 else ""}{prefix}{k+1}</span>' for j,k in enumerate(dips))
         def series(k,label,values,focused=False):
             y=np.asarray(values,dtype=float)
             if not np.isfinite(y).any():
@@ -153,13 +179,13 @@ class Trends:
             item=p.plot(ids,y,pen=pg.mkPen(colors[k],width=2.6 if focused else 1.5),
                    symbol='o',symbolSize=5,symbolBrush=colors[k],connect='finite')
             item.setZValue(2 if focused else 1)
-            self.lines.append((label,ids,y,COLORS[k],True))
+            self.lines.append((label,ids,y,ink(k),True))
         if mode in (1,2,3,7,8):
-            n=max(len(r[3]) for r in seq)
+            n=w.tracks.count if w.tracks else max(len(r[3]) for r in seq)
             for k,item in enumerate(self.checks):
                 item.setEnabled(k<n)
             if not n:
-                return message('当前模板未定位到谷位')
+                return message('已选仅回放 · 可切换全谱寻谷' if not w.profile.currentIndex() and not w.sim else '整批未检出 · 请检查波段及参数')
             dips=[k for k in selected if k<n]
             if not dips:
                 return message('请勾选可用的谷位')
@@ -172,32 +198,63 @@ class Trends:
                 if not w.sim and not known:
                     return message('点击“工况”填写独立温湿度记录')
                 try:
-                    results=fit_batch(seq,known,axis,w.sim)
+                    results=fit_tracks(w.tracks,known,axis) if w.tracks else fit_batch(seq,known,axis,w.sim)
                 except ValueError as exc:
                     return message(str(exc))
                 results=[f for f in results if f.dip in dips]
+                if not results:
+                    return message('所选轨迹缺少独立工况或一致定位帧')
                 best=results[0]
-                self.title+=f' · D{best.dip+1}  {best.slope:+.2f} pm/{unit}'
-                details=[f'整批 {len(best.x)} 帧，按所选谷的灵敏度绝对值排序。单位 pm/{unit}。',
+                self.title+=f' · {prefix}{best.dip+1}  {best.slope:+.2f} pm/{unit}'
+                details=[f'首位有效 {len(best.x)} 帧，按所选谷的灵敏度绝对值排序。单位 pm/{unit}。',
                          '波长相对均值，另一变量按均值校正。R² 为校正后拟合优度。']
                 for f in results:
                     k=f.dip
                     r2='—' if f.r2 is None else f'{f.r2:.5f}'
-                    details.append(f'D{k+1}   k={f.slope:+.3f}   b={f.intercept:.3f} pm   R²={r2}   RMS={f.rms:.3f} pm')
+                    details.append(f'{prefix}{k+1}   N={len(f.x)}   k={f.slope:+.3f}   b={f.intercept:.3f} pm   R²={r2}   RMS={f.rms:.3f} pm')
                     x=np.array([min(f.x),max(f.x)])
                     y=f.slope*x+f.intercept
-                    self.lines.append((f'D{k+1} {f.slope:+.2f}',x,y,COLORS[k],{'samples':(f.x,f.y)}))
+                    self.lines.append((f'{prefix}{k+1} {f.slope:+.2f}',x,y,ink(k),{'samples':(f.x,f.y)}))
                 for f,(_,x,y,_,_) in reversed(list(zip(results,self.lines))):
                     color=colors[f.dip]
                     p.plot(f.x,f.y,pen=None,symbol='o',symbolSize=6,symbolBrush=color,symbolPen=None)
                     p.plot(x,y,pen=pg.mkPen(color,width=3 if f is best else 1.3))
                 keys=[f.dip for f in results]
                 if w.width()<1150:
-                    summary=f'D{best.dip+1} {best.slope:+.4g} pm/{unit}'
+                    summary=f'{prefix}{best.dip+1} {best.slope:+.4g} pm/{unit}'
                 else:
                     summary=legend(keys)+f' &nbsp; {best.slope:+.2f} pm/{unit}'
                 info(summary,'\n'.join(details))
                 p.autoRange(padding=.1)
+                return
+            if w.tracks:
+                axis=int(self.order.actions()[1].isChecked())
+                known=self.inputs.get(w.temp_key(),{})
+                fitted=fit_tracks(w.tracks,known,axis) if known else []
+                slopes={f.dip:f.slope for f in fitted}
+                dips.sort(key=lambda k:-abs(slopes[k]) if k in slopes else 1)
+                unit=['%RH','°C'][axis]
+                details=['按独立工况拟合灵敏度排序，未拟合轨迹按编号排列。']
+                p.setLabel('left',['','Δλ (nm)','λ (nm)','C (dB)'][mode])
+                for k in dips:
+                    fs=w.tracks.frames
+                    base=w.ref if w.ref is not None else next(j for j,f in enumerate(fs) if k in f)
+                    def point(f):
+                        if k not in f or (mode==1 and k not in fs[base]):
+                            return np.nan
+                        if mode==3:
+                            return f[k].db
+                        return f[k].nm-(fs[base][k].nm if mode==1 else 0)
+                    series(k,f'P{k+1}',[point(f) for f in fs[:i+1]],k==dips[0] and k in slopes)
+                    detail=f'P{k+1}  '+(f'{slopes[k]:+.2f} pm/{unit}' if k in slopes else '未拟合')
+                    if mode==1:
+                        detail+='   参考 '+seq[base][0]+(' 缺谷' if k not in fs[base] else '')
+                    details.append(detail)
+                if not self.lines:
+                    return message('当前范围或参考帧缺少所选谷位')
+                info(legend(dips[:4])+(f' +{len(dips)-4}' if len(dips)>4 else ''),'\n'.join(details))
+                p.setXRange(1,max(2,len(seq)),padding=.02)
+                p.enableAutoRange('y')
                 return
             coeff=w.k if not w.sim and w.k is not None else COEFF[4:] if n==1 else COEFF[:4]
             axis=int(self.order.actions()[1].isChecked())
@@ -224,14 +281,14 @@ class Trends:
                     return w.inspector.marker(j,k,z)
                 return z-seq[base][3][k] if mode==1 else z
             for k in dips:
-                series(k,f'D{k+1}',[value(j,r,k) for j,r in enumerate(rows)],k==dips[0])
+                series(k,f'{prefix}{k+1}',[value(j,r,k) for j,r in enumerate(rows)],k==dips[0])
             unit=['%RH','°C'][axis]
             details=[source+' · 按'+['湿度','温度'][axis]+'灵敏度绝对值排序']
             if mode==1:
                 details.append('参考帧 '+seq[base][0])
                 self.title+=' · 参考 '+seq[base][0]
             for k in dips:
-                label=f'D{k+1}'
+                label=f'{prefix}{k+1}'
                 label+=f'  {coeff[k,axis]:+.2f} pm/{unit}'
                 details.append(label)
             info(legend(dips),'\n'.join(details))

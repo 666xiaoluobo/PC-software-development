@@ -66,10 +66,10 @@ def chart(c,x,y,w,h,grid,values,marks):
         (curve.moveTo if i==0 else curve.lineTo)(*pos(a,b))
     c.drawPath(curve)
     c.setFillColor(HexColor('#b85212'))
-    for i,v in enumerate(marks):
+    for i,v in (marks.items() if isinstance(marks,dict) else enumerate(marks)):
         a,b=pos(v,np.interp(v,grid,values))
         c.circle(a,b,2.4,stroke=0,fill=1)
-        c.drawCentredString(a,b-11,f'D{i+1}')
+        c.drawCentredString(a,b-11,('P' if isinstance(marks,dict) else 'D')+str(i+1))
 
 
 def generate(w,path):
@@ -130,12 +130,15 @@ def generate(w,path):
         text(658,key,x+10,9,MUTED)
         text(632,value,x+10,17,BLUE)
     text(592,'01    当前帧归一化光谱 C',size=13)
-    chart(c,39,372,517,195,current[1],current[2][0],current[3])
+    chart(c,39,372,517,195,current[1],current[2][0],w.peaks(i) if w.tracks else current[3])
     text(312,'02    当前帧与批次质量',size=13)
-    text(287,'谷位 / nm     '+('     '.join(f'D{j+1}  {z:.4f}' for j,z in enumerate(current[3])) or '未定位'))
+    if w.tracks:
+        text(287,'全谱 / nm    '+'   '.join(f'P{k+1} {v:.3f}' for k,v in w.peaks(i).items()),size=9)
+    else:
+        text(287,'谷位 / nm     '+('     '.join(f'D{j+1}  {z:.4f}' for j,z in enumerate(current[3])) or '未定位'))
     text(264,'状态分布     '+'    '.join(f'{k} × {v}' for k,v in states.items()),size=9)
     text(241,'当前说明     '+now['说明'])
-    text(218,'系数版本     '+now['标定']+'     ·     定位模板  '+(now['定位配置'] or '模型中心'))
+    text(218,'系数版本     '+now['标定']+'     ·     定位模板  '+(now['定位配置'] or '模型中心')+('   '+w.mapping_label() if w.tracks else ''))
     if w.sim:
         conf=w.sim_config
         text(194,f"模拟条件     {conf['wave']}   {conf['period']} ms   {conf['noise']} dB   种子 {conf['seed']}   {conf['fault']}")

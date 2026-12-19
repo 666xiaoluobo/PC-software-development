@@ -4,8 +4,8 @@ from PySide6.QtWidgets import QDialog,QLabel,QVBoxLayout,QHBoxLayout,QFrame
 import pyqtgraph as pg
 import numpy as np
 from editors import line,action
-from spectra import simulate,prepare
-from analysis_core import PROFILES,guess
+from spectra import simulate
+from tracking import Tracks
 
 
 class Demo(QDialog):
@@ -22,11 +22,12 @@ class Demo(QDialog):
             #stage {font-size:24px;font-weight:bold;}
         """)
         self.scenes=[]
+        self.tracks=None
         if w.data:
             group=w.group.currentData()
             items=w.data[group]
-            profile=list(PROFILES)[guess(items[0].path.parent.as_posix())] if w.sim else w.profile.currentText()
-            self.scenes.append(('实验回放',group,prepare(items,profile),950))
+            self.tracks=Tracks(items) if w.sim else w.tracks
+            self.scenes.append(('实验回放',group,w.seq if not w.sim else self.tracks.sequence(),950))
         self.scenes.extend([
             ('模拟采集','正弦变化 · 模型输入，非测量结果',simulate(dict(noise=.03)),150),
             ('异常演示','模拟 D3 失谷 · 中段隐藏谷位，恢复后继续',simulate(dict(fault='D3 失谷',wave='阶跃',frames=31)),260)])
@@ -112,7 +113,11 @@ class Demo(QDialog):
         self.title.setText(f'光纤温湿度监测    /    {label}')
         self.source.setText(source)
         self.count.setText(f'场景 {self.stage+1} / {len(self.scenes)}     帧 {self.frame+1} / {len(seq)}')
-        if len(f)==5:
+        if len(f)==5 and self.tracks:
+            frame=self.tracks.frames[self.frame]
+            z=np.array([d.nm for d in frame.values()])
+            values=[('采样点数',str(len(x))),('候选谷数',str(len(frame)))]
+        elif len(f)==5:
             values=[('采样点数',str(len(x))),('D1 波长',f'{z[0]:.3f} nm' if len(z) else '—')]
         else:
             values=[('设定 ΔRH',f'{f[5]:+.2f} %RH'),('设定 ΔT',f'{f[6]:+.2f} °C')]

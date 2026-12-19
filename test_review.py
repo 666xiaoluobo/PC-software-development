@@ -47,6 +47,13 @@ def test_local_review(tmp_path):
         assert len(audit)==259 and len({row[2] for row in audit})==243
         assert sum(row[6]=='两法一致' for row in audit)==22
         assert len(rows('同批配对'))==58
+        full=rows('全谱检测')
+        assert len(full)==259 and sum(r[3]=='检出' for r in full)==235
+        assert sum(r[3]=='重复波长' for r in full)==1
+        assert sum(int(r[5]) for r in full)==938
+        from tracking import Tracks
+        loose=[f for seq in data.values() for f in Tracks(seq,{'cfg':{'prominence':.5}}).frames]
+        assert sum(map(bool,loose))==258 and sum(map(len,loose))==2190
         assert [int(row[1]) for row in rows('阈值扫描')]==[58,58,58,56,56,56,56,34,19,8]
     with pytest.raises(FileExistsError):
         review(data,path)

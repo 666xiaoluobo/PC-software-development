@@ -9,6 +9,7 @@ from zipfile import ZipFile,ZIP_DEFLATED
 import numpy as np
 from analysis_core import VERSION,COEFF,PROFILES,guess,solve
 from spectra import prepare
+from tracking import Tracks
 
 LIMITS=(5,10,15,20,30,50,100,500,1000,2000)
 SEED=20261219
@@ -53,9 +54,15 @@ def review(data,path,manifest=None):
         raise ValueError('请先加载光谱目录')
     audit=[['批次','文件','SHA256','同摘要份数','清单组 / 序号','模板','定位状态','五点谷数','论文对照线索']]
     pairs=[['批次','参考文件','对照文件','名义ΔRH (%RH)','名义ΔT (℃)','RMS (pm)','任一绝对变化量超过50']]
+    full=[['批次','文件','SHA256','全谱状态','候选谷数','两法一致谷数','轨迹与波长_nm']]
     states=Counter()
     stats=[['批次','配对数','P50 (pm)','P90 (pm)','P95 (pm)','最大 (pm)']]
     for group,seq in data.items():
+        tracks=Tracks(seq)
+        for r,frame in zip(seq,tracks.frames):
+            full.append([group,r.path.name,r.digest,r.error or ('检出' if frame else '无候选'),len(frame),
+                         sum(d.status=='两法一致' for d in frame.values()),
+                         ' / '.join(f'P{k+1} {d.nm:.5f}' for k,d in frame.items())])
         idx=guess(group)
         profile=list(PROFILES)[idx]
         good=[]
@@ -85,8 +92,9 @@ def review(data,path,manifest=None):
     summary=(f'V{VERSION} · {len(data)} 批 / {len(audit)-1} 份 / {len(counts)} 个摘要\n'
              + (f'清单匹配 {len(index.keys() & counts.keys())} / {len(index)} 个摘要' if index else '未提供对照清单')
              + f'，两法一致 {states["两法一致"]} 份，MI 有效配对 {len(observed)} 对')
+    summary+=f'\n全谱独立检出 {sum(bool(row[4]) for row in full[1:])} 帧，共 {sum(row[4] for row in full[1:])} 个候选谷'
     notes=f"""{summary}
-按加载时的文件摘要核对内容。目录推测的模板和论文图号仅为线索，不代表已知温湿度、膜层或工况。
+全谱检测使用默认参数，不含人工中心或通道映射。逐帧复核保留原固定模板作为对照。\n按加载时的文件摘要核对内容。目录推测的模板和论文图号仅为线索，不代表已知温湿度、膜层或工况。
 MI 图4、7 和 LPFG 图5、7 为名义系数来源，S3 配对为假设。未使用自定义标定。
 同批两法一致的 MI 文件按回放顺序两两配对，跳过同摘要对。不同对可共享帧，不独立。
 绝对变化量超过 50 %RH 或 50 ℃ 另标，仍纳入分布。实谱超限不能解释为误报或测量精度。
@@ -96,7 +104,7 @@ MI 图4、7 和 LPFG 图5、7 为名义系数来源，S3 配对为假设。未�
 """
     with ZipFile(path,'x',ZIP_DEFLATED) as target:
         target.writestr('说明.txt',notes.encode('utf-8-sig'))
-        for label,rows in [('逐帧复核',audit),('同批配对',pairs),('残差分布',stats),('阈值扫描',sweep)]:
+        for label,rows in [('逐帧复核',audit),('全谱检测',full),('同批配对',pairs),('残差分布',stats),('阈值扫描',sweep)]:
             buf=io.StringIO(newline='')
             writer=csv.writer(buf)
             for row in rows:

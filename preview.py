@@ -28,17 +28,72 @@ for i in range(10):
 win.nav.setCurrentRow(1)
 assert len(win.data)==31
 count=0
+counts=[]
 for j in range(len(win.data)):
     win.group.setCurrentIndex(j)
+    assert win.profile.currentText()==AUTO
+    assert win.tracks and not win.tracks.mapping
     for i in range(len(win.seq)):
+        frame=win.tracks.frames[i]
+        counts.append(len(frame))
+        assert all(np.isfinite(d.nm) and np.isfinite(d.db) for d in frame.values())
+        assert not len(win.seq[i][3])
         win.files.setCurrentRow(i)
         assert win.seek.value()==i
         assert win.info.text().startswith(win.seq[i][0])
         count+=1
     for k in [1,2,0]:
         win.channel.setCurrentIndex(k)
-assert count==259
+assert count==259 and sum(map(bool,counts))==235 and sum(counts)==1066
+out=Path(os.getenv('FIBER_SAMPLE',tmp_home.name))
+win.group.setCurrentIndex(next(j for j,g in enumerate(win.data) if g.endswith('厚sio2/稳定性')))
+assert win.tracks.count==7 and all(list(f)==list(range(7)) for f in win.tracks.frames)
+win.files.setCurrentRow(9)
+assert len(win.trends.lines)==7
+grab('tracking')
+win.inspector.save(out/'七谷趋势.pdf',True)
+win.resize(920,480)
+app.processEvents()
+assert win.minimumSizeHint().height()<=480
+win.resize(1440,880)
+app.processEvents()
+win.trends.checks[5].setChecked(False)
+assert len(win.trends.lines)==6
+win.trends.all_dips()
+win.nav.setCurrentRow(2)
+win.inspector.focus.setCurrentIndex(7)
+assert win.inspector.marks[0][0]=='P7'
+win.inspector.save(out/'P7.pdf')
+win.nav.setCurrentRow(1)
+track_ui.export_tracks(win.tracks,out/'全谱轨迹.csv')
+from reporting import generate
+generate(win,out/'全谱报告.pdf')
+def select_map():
+    dlg=app.activeModalWidget()
+    tabs=dlg.findChild(QTabWidget)
+    tabs.setCurrentIndex(1)
+    app.processEvents()
+    dlg.grab().save(str(out/'parameters.png'))
+    tabs.setCurrentIndex(2)
+    fields=tabs.currentWidget().findChildren(QComboBox)
+    for n,field in enumerate(fields):
+        field.setCurrentIndex(n+2)
+    next(b for b in dlg.findChildren(QPushButton) if b.text()=='应用并重新跟踪').click()
+QTimer.singleShot(40,select_map)
+track_ui.edit(win)
+assert win.tracks.mapping==[1,2,3,4]
+win.files.setCurrentRow(6)
+win.set_reference()
+win.algorithm.setCurrentIndex(2)
+assert win.estimate(7)[0] and not win.estimate(0)[0]
+snapshot=win.snapshot()
+win.profile.setCurrentIndex(0)
+win.restore(snapshot)
+assert win.tracks.mapping==[1,2,3,4] and win.ref==6
+assert win.snapshot()[8][-2]==snapshot[8][-2]
+win.track_settings.clear()
 win.group.setCurrentIndex(next(i for i,g in enumerate(win.data) if g.endswith('厚sio2/湿度-上升')))
+win.profile.setCurrentText('MI 厚膜升湿')
 win.files.setCurrentRow(3)
 assert win.trends.metric.currentIndex()==1 and len(win.trends.lines)==4
 win.trends.checks[0].setChecked(False)

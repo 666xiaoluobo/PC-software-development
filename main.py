@@ -1,3 +1,5 @@
+from tracking import Tracks,AUTO
+import track_ui
 from trends import Trends
 from catalog import Register,Catalog
 from quality import assess
@@ -25,7 +27,7 @@ from PySide6.QtGui import QShortcut, QKeySequence
 from pathlib import Path
 from html import escape
 import os
-from analysis_core import VERSION, PROFILES, COEFF, guess, solve
+from analysis_core import VERSION, PROFILES, COEFF, solve
 
 class Loader(QThread):
     def run(self):
@@ -149,7 +151,9 @@ class Window(QWidget):
         bar.addWidget(self.channel)
         self.methods = panel(plots,horizontal=True)
         self.profile = QComboBox()
-        self.profile.addItems(PROFILES.keys())
+        self.profile.addItems([*PROFILES,AUTO])
+        self.tracks=None
+        self.track_settings={}
         self.algorithm = QComboBox()
         self.algorithm.addItems(['仅寻谷','整批温差补偿','四谷反演','逐帧温度补偿'])
         self.dt = QDoubleSpinBox()
@@ -176,6 +180,7 @@ class Window(QWidget):
         heading.addWidget(button('导出光谱',self.inspector.export))
         self.chart = pg.PlotWidget()
         box.addWidget(self.chart)
+        self.chart.scene().sigMouseClicked.connect(lambda event: track_ui.pick(self,event))
         box = panel(plots,3)
         heading=QHBoxLayout()
         box.addLayout(heading)
@@ -221,7 +226,12 @@ class Window(QWidget):
             box.addWidget(val)
         box = panel(right,1)
         self.diagnostics=box.parentWidget()
-        self.state = title(box,'')
+        state_row=QHBoxLayout()
+        box.addLayout(state_row)
+        self.state=title(state_row,'')
+        self.track_button=button('选谷与参数',lambda:track_ui.edit(self))
+        self.track_button.setToolTip('Ctrl 单击 C 光谱选择轨迹，Shift 单击人工补谷。可配置四谷映射。')
+        state_row.addWidget(self.track_button)
         self.quality=QLabel()
         self.quality.setWordWrap(True)
         box.addWidget(self.quality)
@@ -489,11 +499,10 @@ class Window(QWidget):
             c=self.sim_config
             self.sim_button.setText(f"模拟参数  ·  {c['wave']}  /  {c['period']} ms  /  {c['fault']}")
         self.profile.blockSignals(True)
-        folder = '' if self.sim else self.data[self.group.currentData()][0].path.parent.as_posix()
-        self.profile.setCurrentIndex(guess(folder))
+        self.profile.setCurrentIndex(0 if self.sim else len(PROFILES))
         self.profile.blockSignals(False)
         self.group.setToolTip(self.group.currentText())
-        self.profile.setToolTip('定位模板仅决定搜索窗口，不能证明标定适用。切换将清除参考帧。')
+        self.profile.setToolTip('全谱寻谷独立检测各谷。固定模板沿用第五章窗口。切换会清除参考帧。')
         self.reprocess()
 
     def reprocess(self,*_):
@@ -507,12 +516,26 @@ class Window(QWidget):
         self.windows=[]
         self.inspector.reset()
         self.update_interval()
-        self.seq = self.model if self.sim else prepare(self.data[self.group.currentData()],self.profile.currentText(),self.windows)
+        self.tracks=None
+        if not self.sim and self.profile.currentText()==AUTO:
+            self.tracks=Tracks(self.data[self.group.currentData()],self.track_settings.get(self.track_key()))
+            self.seq=self.tracks.sequence()
+        else:
+            self.seq = self.model if self.sim else prepare(self.data[self.group.currentData()],self.profile.currentText(),self.windows)
+        self.track_button.setVisible(self.tracks is not None)
+        self.algorithm.setEnabled(not self.tracks or bool(self.tracks.mapping))
+        self.chart.setToolTip('Ctrl 单击切换最近轨迹 · Shift 单击补谷' if self.tracks else '')
+        prefix,n=('P',self.tracks.count) if self.tracks else ('D',4)
+        self.inspector.focus.blockSignals(True)
+        self.inspector.focus.clear()
+        self.inspector.focus.addItems(['全谱']+[prefix+str(k+1) for k in range(n)])
+        self.inspector.focus.blockSignals(False)
+        self.trends.reset_tracks(prefix,n)
         self.files.addItems([f[0] for f in self.seq])
         for idx,f in enumerate(self.seq):
             item = self.files.item(idx)
             item.setToolTip(f[4])
-            if f[4] not in ['两法一致','仅回放','模型设定']:
+            if f[4] not in ['两法一致','仅回放','模型设定','全谱跟踪']:
                 item.setText('!   '+f[0])
         self.seek.setRange(0,len(self.seq)-1)
         self.files.setCurrentRow(0)
@@ -532,13 +555,27 @@ class Window(QWidget):
             self.render()
 
     def scope(self):
-        return '模拟' if self.sim else self.group.currentData()+' / '+self.profile.currentText()
+        label='模拟' if self.sim else self.group.currentData()+' / '+self.profile.currentText()
+        if self.tracks:
+            label+=' / '+self.mapping_label()+' / '+hashlib.sha256(dump(self.tracks.settings()).encode()).hexdigest()[:12]
+        return label
+
+    def mapping_label(self):
+        return ' '.join(f'D{j+1}=P{k+1}' for j,k in enumerate(self.tracks.mapping)) or '未映射'
+
+    def peaks(self,i):
+        if self.tracks:
+            return {k:d.nm for k,d in self.tracks.frames[i].items()}
+        return dict(enumerate(self.seq[i][3]))
 
     def hashes(self):
         return [r.digest for r in self.data[self.group.currentData()]]
 
     def cal_label(self):
         return f'标定 #{self.cal_id}' if self.cal_id else '第五章名义系数'
+
+    def track_key(self):
+        return self.group.currentData(),self.temp_key()
 
     def temp_key(self):
         return tuple((r.path.name,r.digest) for r in self.data[self.group.currentData()])
@@ -572,6 +609,8 @@ class Window(QWidget):
         f = self.seq[i]
         if self.sim:
             return None,'模型输入 · 非测量结果'
+        if self.tracks and not self.tracks.mapping:
+            return None,'全谱跟踪 · 未映射四谷'
         if f[4]!='两法一致':
             return None,'当前帧未通过双方法一致性检查' if self.profile.currentIndex() else '未匹配定位参数，仅浏览原谱'
         if self.algorithm.currentIndex()==0:
@@ -635,7 +674,7 @@ class Window(QWidget):
             return
         self.counter.setText(f'{i+1} / {len(self.seq)}')
         self.info.setToolTip(f'{name} · {len(x)} 点')
-        self.info.setText(f'{name[:16]}    ·    {len(x)} 点')
+        self.info.setText(f'{name[:16]} · {len(x)} 点')
         self.caption.setText(('模拟采集    /    ' if self.sim else '本地原谱    /    ')+['归一化光谱 C','输出光谱 A','参考光谱 B'][j])
         p = self.chart
         p.clear()
@@ -643,10 +682,13 @@ class Window(QWidget):
         p.setLabel('left','dBm' if j else 'dB')
         p.plot(x,channels[j],pen=pg.mkPen(self.accent,width=1.6))
         if not j:
-            for k,v in enumerate(z):
+            for k,v in self.peaks(i).items():
                 y = self.inspector.marker(i,k,v)
-                p.plot([v],[y],symbol='o',symbolBrush='#ee9039',symbolPen=None,symbolSize=8)
-                tag = pg.TextItem('D'+str(k+1),color=self.trends.color(k),anchor=(0.5,0))
+                color=self.trends.color(k)
+                if self.tracks and not self.trends.checks[k].isChecked():
+                    color='#8e9caf'
+                p.plot([v],[y],pen=None,symbol='o',symbolBrush=color,symbolPen=None,symbolSize=8)
+                tag = pg.TextItem(('P' if self.tracks else 'D')+str(k+1),color=color,anchor=(0.5,0))
                 p.addItem(tag)
                 tag.setPos(v,y)
         p.setXRange(x.min(),x.max(),padding=.01)
@@ -654,7 +696,7 @@ class Window(QWidget):
         self.inspector.draw(i,j)
         self.state.setText('波谷定位    /    '+str(len(z))+' 谷')
         self.quality.setText(state)
-        good=state in ('两法一致','模型设定','仅回放')
+        good=state in ('两法一致','模型设定','仅回放','全谱跟踪')
         self.quality.setStyleSheet('border-radius:5px;padding:6px 8px;font-weight:bold;'+
             ('background:#d8f4ec;color:#076452' if good else 'background:#ffedcc;color:#934713'))
         prefix='模拟' if self.sim else '试算'
@@ -666,14 +708,32 @@ class Window(QWidget):
             shift=f'{v-reference[n]:+.3f}' if reference is not None and len(reference)==len(z) else '—'
             table_rows.append(f'<tr><td>D{n+1}</td><td align="right">{v:.3f}</td><td align="right">{shift}</td></tr>')
         self.values.setText('<table width="100%" cellspacing="5"><tr><td>谷</td><td align="right">λ / nm</td><td align="right">Δλ / nm</td></tr>'+''.join(table_rows)+'</table>' if len(z) else '当前帧无可用谷位')
+        if self.tracks:
+            frame=self.tracks.frames[i]
+            self.state.setText(f'全谱 · {len(frame)} 谷')
+            self.quality.setText(state if state!='全谱跟踪' else f'候选 {len(frame)} · 一致 {sum(d.status=="两法一致" for d in frame.values())}')
+            self.quality.setToolTip(self.mapping_label())
+            summary=[f'P{k+1}　{d.nm:.3f} nm　{d.status}' for k,d in frame.items()]
+            self.values.setToolTip('\n'.join(summary))
+            short=[f'P{k+1}　{d.nm:.3f} nm' for k,d in frame.items()]
+            limit=5 if getattr(self,'dense',True) else 9
+            if len(short)>limit:
+                short=short[:limit-1]+[f'另 {len(short)-limit+1} 谷 · 点击选谷与参数']
+            self.values.setText('\n'.join(short) or '本帧无可用候选谷')
+        else:
+            self.quality.setToolTip('')
+            self.values.setToolTip('')
         self.reference.setEnabled(state=='两法一致')
         self.reference.setText('设为参考' if self.ref is None else '参考 '+self.seq[self.ref][0][:14]+' · 重设')
+        self.cal_button.setEnabled(not self.tracks or bool(self.tracks.mapping))
         self.cal_button.setText('参数标定  ·  '+(f'#{self.cal_id}' if self.cal_id else '名义系数'))
         self.temp_button.setText(f'温度表 {len(self.temps)}/{len(self.seq)}')
         details=[]
         result,reason = self.estimate(i,details)
         self.note.setStyleSheet('font-weight:bold;color:#dc8228' if not result and not self.sim else '')
         self.note.setText(reason)
+        if self.tracks and not self.tracks.mapping:
+            self.cal_button.setText('选谷与参数中映射四谷')
         self.residual.setStyleSheet('padding:6px;border-radius:5px;background:'+('#253750' if self.dark else '#edf3fb'))
         self.residual.setText('模型输入 · 无反演残差' if self.sim else '反演残差 RMS     —')
         if result:
@@ -741,6 +801,13 @@ class Window(QWidget):
                          i*self.sim_config['period']/1000 if self.sim else '',
                          self.journal.prefs['gate_rms'],self.journal.prefs['gate_peak'],
                          'D'+str(d.largest+1) if d else '',*(d.residuals if d else ['']*4),*self.metadata(i)])
+        if self.tracks:
+            rows[0].extend(['全谱配置_json','全谱轨迹_json','四谷映射'])
+            for j,row in enumerate(rows[1:]):
+                row.extend([dump(self.tracks.settings()),dump(self.tracks.detail(j)),self.mapping_label()])
+                if not self.tracks.mapping:
+                    row[21]='未映射'
+                    row[22]=''
         return rows
 
     def save(self,path):
@@ -786,6 +853,9 @@ class Window(QWidget):
             matrix=np.array(data['k'])
         self.mode(False)
         self.group.setCurrentIndex(self.group.findData(src))
+        if first['定位配置']==AUTO:
+            saved=Tracks(self.data[src],json.loads(first['全谱配置_json']))
+            self.track_settings[self.track_key()]=saved.settings()
         self.profile.setCurrentIndex(profile)
         self.reprocess()
         self.cal_id,self.k=cid,matrix
