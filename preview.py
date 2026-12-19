@@ -19,7 +19,9 @@ def grab(name):
     app.processEvents()
     pix=win.grab()
     pix.scaledToWidth(1440,Qt.SmoothTransformation).save(name+'.png')
+assert win.trends.metric.currentIndex()==0 and not win.trends.lines
 grab('monitor')
+win.trends.metric.setCurrentIndex(1)
 for i in range(10):
     win.nav.setCurrentRow(i)
     app.processEvents()
@@ -38,6 +40,15 @@ for j in range(len(win.data)):
 assert count==259
 win.group.setCurrentIndex(next(i for i,g in enumerate(win.data) if g.endswith('厚sio2/湿度-上升')))
 win.files.setCurrentRow(3)
+assert win.trends.metric.currentIndex()==1 and len(win.trends.lines)==4
+win.trends.checks[0].setChecked(False)
+assert len(win.trends.lines)==3 and win.trends.lines[0][0]=='D2'
+win.trends.all_dips()
+win.trends.metric.setCurrentIndex(7)
+assert not win.trends.lines
+win.trends.metric.setCurrentIndex(4)
+assert win.trends.lines[0][2][0]==min(win.seq[0][2][0])
+win.trends.metric.setCurrentIndex(1)
 grab('replay')
 win.nav.setCurrentRow(2)
 win.inspector.pin()
@@ -62,6 +73,8 @@ assert '跨度' in win.estimate(2)[1]
 win.set_reference()
 win.files.setCurrentRow(1)
 assert win.estimate(1)[0] is not None
+assert win.trends.metric.currentIndex()==1
+win.trends.metric.setCurrentIndex(5)
 grab('inversion')
 from reporting import generate
 from pypdf import PdfReader
@@ -218,6 +231,13 @@ with TemporaryDirectory() as tmp:
         with open(tmp+'/%s.csv'%sim,encoding='utf-8-sig') as f:
             assert len(list(csv.reader(f)))==1+len(win.seq)
 win.theme()
+win.trends.metric.setCurrentIndex(7)
+assert len(win.trends.lines)==4 and '-837.70' in win.trends.title
+grab('dipfit')
+win.inspector.save(out/'dipfit.pdf',True)
+win.trends.metric.setCurrentIndex(8)
+assert '-354.70' in win.trends.title
+win.trends.metric.setCurrentIndex(5)
 win.toggle()
 for i in range(37): win.step(1)
 grab('simulation')

@@ -77,6 +77,10 @@ def paint(p,title,xlabel,ylabel,bounds,series,marks):
             if dots is True or (isinstance(dots,tuple) and dots[0]<=a<=dots[1]):
                 p.setBrush(QColor(color))
                 p.drawEllipse(pos,4,4)
+        if isinstance(dots,dict):
+            p.setBrush(QColor(color))
+            for a,b in zip(*dots['samples']):
+                p.drawEllipse(point(a,b),5,5)
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(color),3))
         p.drawPath(path)

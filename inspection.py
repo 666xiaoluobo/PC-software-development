@@ -117,14 +117,8 @@ class Inspector(QWidget):
         j=w.channel.currentIndex()
         if trend:
             p=w.trend
-            lines=[]
-            for n,item in enumerate(p.listDataItems()):
-                x,y=item.getData()
-                if x is None:
-                    continue
-                label=('ΔRH (%RH)','ΔT (°C)')[n] if len(p.listDataItems())==2 else w.trendlabel.text().split('/')[0]
-                lines.append((label,x,y,COLORS[n],True))
-            title='模拟设定' if w.sim else '实验回放 · '+w.algorithm.currentText()
+            lines=w.trends.lines
+            title=w.trends.title
             args=(title,p.getAxis('bottom').labelText,p.getAxis('left').labelText,p.viewRange(),lines,[])
         else:
             label=('模拟光谱' if w.sim else '实验光谱')+'  /  Trace '+'CAB'[j]

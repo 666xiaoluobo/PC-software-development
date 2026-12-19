@@ -1,3 +1,4 @@
+from trends import Trends
 from catalog import Register,Catalog
 from quality import assess
 from evidence import choose_archive
@@ -124,7 +125,7 @@ class Window(QWidget):
         title(seq,'实验序列')
         self.files = QListWidget()
         seq.addWidget(self.files)
-        plots = QVBoxLayout()
+        self.plots=plots=QVBoxLayout()
         mid.addLayout(plots,1)
         bar = panel(plots,horizontal=True)
         bar.addWidget(button('☰  序列',lambda:self.drawer.setVisible(self.drawer.isHidden())))
@@ -178,13 +179,11 @@ class Window(QWidget):
         box = panel(plots,3)
         heading=QHBoxLayout()
         box.addLayout(heading)
-        self.trendlabel=title(heading,'')
-        heading.setStretch(0,1)
+        self.trends=Trends(self,heading)
         heading.addWidget(button('导出趋势',lambda:self.inspector.export(True)))
         self.trend = pg.PlotWidget()
         box.addWidget(self.trend)
-        for label in (self.caption,self.trendlabel):
-            label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.caption.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         for p in [self.chart,self.trend]:
             p.hideButtons()
             p.setMenuEnabled(False)
@@ -433,6 +432,7 @@ class Window(QWidget):
         QPushButton:pressed {{background:#0c4f9b;color:white;}}
         QPushButton:disabled {{color:#8394aa;}}
         QPushButton,QComboBox {{padding:{2 if dense else 6}px {4 if dense else 8}px;border:1px solid {line};border-radius:6px;}}
+        QMenu {{background:{card};color:{ink};}} QMenu::item:selected {{background:#1464cd;color:white;}}
         QComboBox QAbstractItemView {{background:{card};}}
         QListWidget {{border:none;outline:none;}}
         QListWidget::item {{padding:12px 6px;border-radius:6px;}}
@@ -636,7 +636,6 @@ class Window(QWidget):
         self.counter.setText(f'{i+1} / {len(self.seq)}')
         self.info.setToolTip(f'{name} · {len(x)} 点')
         self.info.setText(f'{name[:16]}    ·    {len(x)} 点')
-        self.info.setToolTip(f'{name} · {len(x)} 点')
         self.caption.setText(('模拟采集    /    ' if self.sim else '本地原谱    /    ')+['归一化光谱 C','输出光谱 A','参考光谱 B'][j])
         p = self.chart
         p.clear()
@@ -647,7 +646,7 @@ class Window(QWidget):
             for k,v in enumerate(z):
                 y = self.inspector.marker(i,k,v)
                 p.plot([v],[y],symbol='o',symbolBrush='#ee9039',symbolPen=None,symbolSize=8)
-                tag = pg.TextItem('D'+str(k+1),color=self.accent,anchor=(0.5,0))
+                tag = pg.TextItem('D'+str(k+1),color=self.trends.color(k),anchor=(0.5,0))
                 p.addItem(tag)
                 tag.setPos(v,y)
         p.setXRange(x.min(),x.max(),padding=.01)
@@ -707,44 +706,7 @@ class Window(QWidget):
             self.badge.setToolTip(str(exc))
         for k,u in enumerate([' %RH',' °C']):
             self.metrics[k].setText((f'{values[k]:+.2f}' if values[k] is not None else '—')+u)
-        t = self.trend
-        t.clear()
-        self.trendlabel.setText('模拟设定    /    ΔRH (%RH)   ·   ΔT (°C)' if self.sim else 'D1 波长变化    /    相对首个有效定位帧')
-        t.setLabel('bottom','模拟时间 (s)' if self.sim else '序号')
-        t.setLabel('left','设定值' if self.sim else 'nm')
-        ids = np.arange(1,i+2)
-        if self.sim:
-            ids=(ids-1)*self.sim_config['period']/1000
-            for k,color in enumerate([self.accent,'#e5842a']):
-                t.plot(ids,[r[5+k] for r in self.seq[:i+1]],pen=pg.mkPen(color,width=2))
-        elif self.ref is not None and self.algorithm.currentIndex():
-            t.setLabel('left','变化量')
-            self.trendlabel.setText('相对试算   /   ΔRH (%RH)   ·   ΔT (°C)')
-            series=[self.estimate(n)[0] for n in range(i+1)]
-            if not any(series):
-                self.trendlabel.setText('相对试算    /    截至当前帧暂无可用读数')
-                marker=pg.TextItem('未通过解算检查的帧不绘制趋势',color=self.accent,anchor=(.5,.5))
-                t.addItem(marker)
-                marker.setPos((1+len(self.seq))/2,0)
-                t.setYRange(-1,1)
-            for attr,color in [('rh',self.accent),('temp','#e5842a')] if any(series) else []:
-                t.plot(ids,[getattr(v,attr) if v else np.nan for v in series],pen=pg.mkPen(color,width=2),symbol='o',symbolSize=5,symbolBrush=color,connect='finite')
-        elif any(len(r[3]) for r in self.seq):
-            ref = next(r[3][0] for r in self.seq if len(r[3]))
-            if any(len(r[3]) for r in self.seq[:i+1]):
-                t.plot(ids,[r[3][0]-ref if len(r[3]) else np.nan for r in self.seq[:i+1]],pen=pg.mkPen(self.accent,width=2),symbol='o',symbolSize=5,symbolBrush=self.accent,connect='finite')
-            else:
-                self.trendlabel.setText('D1 波长变化    /    等待首个有效定位帧')
-        else:
-            self.trendlabel.setText('归一化光谱最低值   /   按文件顺序')
-            t.setLabel('left','dB')
-            diff = [min(r[2][0]) for r in self.seq[:i+1]]
-            t.plot(ids,diff,pen=pg.mkPen(self.accent,width=2),symbol='o',symbolSize=6,symbolBrush=self.accent,connect='finite')
-        if self.sim:
-            t.setXRange(0,(len(self.seq)-1)*self.sim_config['period']/1000,padding=.02)
-        else:
-            t.setXRange(1,max(2,len(self.seq)),padding=.02)
-        t.enableAutoRange('y')
+        self.trends.draw(i)
 
     def export(self):
         self.stop()
