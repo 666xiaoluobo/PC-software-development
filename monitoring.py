@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtWidgets import (QWidget,QDoubleSpinBox,QComboBox,QLabel,QVBoxLayout,
-    QLineEdit,QFileDialog,QHeaderView,QDialog,QFormLayout,QSpinBox)
+    QTabWidget,QLineEdit,QFileDialog,QHeaderView,QDialog,QFormLayout,QSpinBox)
 from editors import line,action,table,fill,warning
 from records import dump,export_rows
 from spectra import DEFAULT_SIM
@@ -113,8 +113,16 @@ class Settings(QWidget):
         self.w=w
         self.setObjectName('card')
         layout=QVBoxLayout(self)
-        layout.setContentsMargins(28,22,28,22)
-        layout.setSpacing(18)
+        outer=layout
+        tabs=QTabWidget()
+        outer.addWidget(tabs)
+        def tab(name):
+            page=QWidget()
+            tabs.addTab(page,name)
+            area=QVBoxLayout(page)
+            area.setSpacing(10)
+            return area
+        layout=tab('常规与存储')
         def section(text):
             title=QLabel(text)
             title.setObjectName('heading')
@@ -127,6 +135,8 @@ class Settings(QWidget):
         self.speed=combo(['0.5×','1×','2×','4×'],'1×')
         self.dpi=combo(['300','600'],'300')
         line(layout,'主题',self.theme,'默认倍速',self.speed,'图表分辨率 DPI',self.dpi,None)
+        general=layout
+        layout=tab('报警与解算拦截')
         section('报警阈值')
         self.limits=[spin(0,0,10000,u) for u in [' %RH',' °C',' pm']]
         line(layout,'|ΔRH|',self.limits[0],'|ΔT|',self.limits[1],'残差 RMS',self.limits[2],None)
@@ -137,15 +147,18 @@ class Settings(QWidget):
         tip=QLabel('超过任一已启用的上限时保留诊断并隐藏试算值。0 表示关闭。请依据本批标定与噪声设定。')
         tip.setWordWrap(True)
         layout.addWidget(tip)
+        layout.addStretch()
+        layout=general
         section('本地存储')
         path=QLabel(str(w.store.path))
         path.setTextInteractionFlags(Qt.TextSelectableByMouse)
         path.setWordWrap(True)
         layout.addWidget(path)
+        layout.addStretch()
+        layout=outer
         line(layout,action('恢复默认值',lambda:self.load(DEFAULTS)),None,action('保存并应用',self.apply,True))
         self.info=QLabel()
         layout.addWidget(self.info)
-        layout.addStretch()
 
     def choose(self):
         path=QFileDialog.getExistingDirectory(self,'选择光谱根目录')

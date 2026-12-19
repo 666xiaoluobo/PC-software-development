@@ -45,6 +45,7 @@ def panel(parent, stretch=0, horizontal=False, name='card'):
     parent.addWidget(frame,stretch)
     box = (QHBoxLayout if horizontal else QVBoxLayout)(frame)
     box.setContentsMargins(11,9,11,9)
+    frame.setProperty("panel",True)
     box.setSpacing(9)
     return box
 
@@ -59,6 +60,7 @@ class Window(QWidget):
         super().__init__()
         self.setWindowTitle('光纤温湿度监测系统  ·  离线版 V'+VERSION)
         area = self.screen().availableGeometry()
+        self.setMinimumSize(920,480)
         self.resize(min(1440,area.width()-18),min(880,area.height()-48))
         self.store=Store()
         self.register=Register(self.store.db)
@@ -76,16 +78,7 @@ class Window(QWidget):
         self.timer.timeout.connect(lambda:self.step(1))
         self.dark=self.journal.prefs['dark']
         self.sim = True
-        outer=QVBoxLayout(self)
-        outer.setContentsMargins(0,0,0,0)
-        self.viewport=QScrollArea()
-        self.viewport.setFrameShape(QFrame.NoFrame)
-        self.viewport.setWidgetResizable(True)
-        outer.addWidget(self.viewport)
-        workspace=QWidget()
-        self.viewport.setWidget(workspace)
-        root = QHBoxLayout(workspace)
-        root.setSizeConstraint(QLayout.SetMinimumSize)
+        root = QHBoxLayout(self)
         root.setContentsMargins(0,0,0,0)
         side = panel(root,name='rail')
         title(side,'光纤传感')
@@ -136,18 +129,20 @@ class Window(QWidget):
         bar = panel(plots,horizontal=True)
         bar.addWidget(button('☰  序列',lambda:self.drawer.setVisible(self.drawer.isHidden())))
         self.group = QComboBox()
-        self.group.setMinimumContentsLength(15)
+        self.group.setMinimumContentsLength(8)
         self.group.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.group.setMaximumWidth(340)
         self.group.view().setMinimumWidth(530)
         self.group.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
         self.group.setMaxVisibleItems(14)
-        bar.addWidget(self.group)
+        bar.addWidget(self.group,2)
         self.sim_button=button('模拟参数',self.configure_model)
         bar.addWidget(self.sim_button)
-        bar.addStretch()
+
         self.info = QLabel()
-        bar.addWidget(self.info)
+        self.info.setMinimumWidth(120)
+        self.info.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        bar.addWidget(self.info,1)
         self.channel = QComboBox()
         self.channel.addItems(['C   归一化','A   输出','B   参考'])
         bar.addWidget(self.channel)
@@ -176,7 +171,7 @@ class Window(QWidget):
         heading=QHBoxLayout()
         box.addLayout(heading)
         self.caption=title(heading,'')
-        heading.addStretch()
+        heading.setStretch(0,1)
         heading.addWidget(button('导出光谱',self.inspector.export))
         self.chart = pg.PlotWidget()
         box.addWidget(self.chart)
@@ -184,10 +179,12 @@ class Window(QWidget):
         heading=QHBoxLayout()
         box.addLayout(heading)
         self.trendlabel=title(heading,'')
-        heading.addStretch()
+        heading.setStretch(0,1)
         heading.addWidget(button('导出趋势',lambda:self.inspector.export(True)))
         self.trend = pg.PlotWidget()
         box.addWidget(self.trend)
+        for label in (self.caption,self.trendlabel):
+            label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         for p in [self.chart,self.trend]:
             p.hideButtons()
             p.setMenuEnabled(False)
@@ -224,6 +221,7 @@ class Window(QWidget):
             self.metrics.append(val)
             box.addWidget(val)
         box = panel(right,1)
+        self.diagnostics=box.parentWidget()
         self.state = title(box,'')
         self.quality=QLabel()
         self.quality.setWordWrap(True)
@@ -238,7 +236,7 @@ class Window(QWidget):
         box.addStretch()
         self.note = QLabel()
         self.note.setWordWrap(True)
-        self.note.setFixedWidth(206)
+        self.note.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         box.addWidget(self.note)
         self.cal_button=button('参数标定',lambda:self.nav.setCurrentRow(3))
         box.addWidget(self.cal_button)
@@ -254,11 +252,7 @@ class Window(QWidget):
         self.alarms=Alarms(self)
         self.catalog=Catalog(self)
         for page in [self.calibration,self.history,self.devices,self.settings,self.alarms,self.compare,self.catalog]:
-            scroll=QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setFrameShape(QFrame.NoFrame)
-            scroll.setWidget(page)
-            self.stack.addWidget(scroll)
+            self.stack.addWidget(page)
         self.files.currentRowChanged.connect(self.render)
         self.seek.valueChanged.connect(self.files.setCurrentRow)
         self.channel.currentIndexChanged.connect(self.render)
@@ -287,6 +281,7 @@ class Window(QWidget):
             if not default.exists() and exe.parent.name=='dist' and exe.parent.parent.name=='04_上位机软件':
                 default = exe.parent.parent.parent/'数据'
         self.load_root(Path(os.environ.get("FIBER_DATA") or self.journal.prefs["root"] or default),True)
+        self.fit_workspace()
         if '--report-test' in sys.argv:
             from reporting import generate
             generate(self,self.store.path.parent/'test.pdf')
@@ -302,15 +297,38 @@ class Window(QWidget):
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
-        if not hasattr(self,'brand'):
+        self.fit_workspace()
+
+    def fit_workspace(self):
+        if not hasattr(self,'calibration'):
             return
         compact=self.width()<1360 or self.height()<800
         self.brand.setText('光纤监测' if compact else '光纤温湿度监测系统')
-        small=self.height()<690
+        small=self.height()<680 or self.width()<1200
+        if getattr(self,'dense',None)!=small:
+            self.dense=small
+            for frame in self.findChildren(QFrame):
+                if frame.property("panel"):
+                    layout=frame.layout()
+                    layout.setContentsMargins(*((6,3,6,3) if small else (11,9,11,9)))
+                    layout.setSpacing(3 if small else 9)
+            for label in self.metric_titles:
+                layout=label.parentWidget().layout()
+                layout.setDirection(QBoxLayout.LeftToRight if small else QBoxLayout.TopToBottom)
+                label.parentWidget().setFixedWidth(224 if small else 235)
+            self.diagnostics.setFixedWidth(224 if small else 235)
+            layout=self.calibration.layout()
+            layout.setContentsMargins(*((9,5,9,5) if small else (24,20,24,20)))
+            layout.setSpacing(4 if small else 14)
+            self.calibration.grid.setMinimumHeight(110 if small else 145)
+            for plot in (self.chart,self.trend):
+                plot.setMinimumHeight(88 if small else 100)
+            self.theme(False)
         self.nav.setIconSize(QSize(17,17) if small else QSize(21,21))
         self.nav.setFixedWidth(116 if compact else 130)
+        self.files.setStyleSheet("QListWidget::item {padding:5px 3px;}" if small else "")
         self.nav.setStyleSheet('QListWidget::item {padding:3px 2px;}' if small else 'QListWidget::item {padding:6px 3px;}' if compact else '')
-        self.drawer.setFixedWidth(135 if compact else 192)
+        self.drawer.setFixedWidth(98 if self.width()<1100 else 135 if compact else 192)
 
     def export_report(self):
         self.stop()
@@ -397,13 +415,14 @@ class Window(QWidget):
         self.accent = accent
         if hasattr(self.calibration,'n'):
             self.calibration.draw()
+        dense=getattr(self,'dense',False)
         self.setStyleSheet(f"""
         QWidget {{color:{ink};background:transparent;}}
         Window,QDialog,#base {{background:{bg};}}
         #card,QTextBrowser {{background:{card};border:1px solid {line};border-radius:10px;}}
         #rail {{background:#102d50;}}
         #rail * {{color:#e0efff;}}
-        #heading {{font-size:17px;font-weight:bold;}}
+        #heading {{font-size:{14 if dense else 17}px;font-weight:bold;}}
         QPlainTextEdit {{background:{bg};border:0;padding:6px;}}
         QLineEdit,QSpinBox,QDoubleSpinBox,QTableWidget,QTabWidget::pane {{background:{card};border:1px solid {line};border-radius:6px;padding:5px;}}
         QTableWidget {{gridline-color:{line};alternate-background-color:{bg};selection-background-color:#1464cd;selection-color:white;}}
@@ -413,7 +432,7 @@ class Window(QWidget):
         QComboBox:focus,QLineEdit:focus,QPushButton:focus,QDoubleSpinBox:focus,QSpinBox:focus {{border:1px solid {accent};}}
         QPushButton:pressed {{background:#0c4f9b;color:white;}}
         QPushButton:disabled {{color:#8394aa;}}
-        QPushButton,QComboBox {{padding:6px 8px;border:1px solid {line};border-radius:6px;}}
+        QPushButton,QComboBox {{padding:{2 if dense else 6}px {4 if dense else 8}px;border:1px solid {line};border-radius:6px;}}
         QComboBox QAbstractItemView {{background:{card};}}
         QListWidget {{border:none;outline:none;}}
         QListWidget::item {{padding:12px 6px;border-radius:6px;}}
@@ -422,7 +441,7 @@ class Window(QWidget):
         QTextBrowser {{padding:24px;font-size:16px;}}
         """)
         for val,color in zip(self.metrics,[accent,'#ef8b31' if self.dark else '#c15c09']):
-            val.setStyleSheet(f'color:{color};font-size:26px;font-weight:bold')
+            val.setStyleSheet(f'color:{color};font-size:{18 if dense else 26}px;font-weight:bold')
         for p in [self.chart,self.trend,self.devices.plot,self.compare.chart]:
             p.setBackground(card)
             for axis in ['left','bottom']:
@@ -615,8 +634,9 @@ class Window(QWidget):
         if j>=len(channels):
             return
         self.counter.setText(f'{i+1} / {len(self.seq)}')
+        self.info.setToolTip(f'{name} · {len(x)} 点')
         self.info.setText(f'{name[:16]}    ·    {len(x)} 点')
-        self.info.setToolTip(name)
+        self.info.setToolTip(f'{name} · {len(x)} 点')
         self.caption.setText(('模拟采集    /    ' if self.sim else '本地原谱    /    ')+['归一化光谱 C','输出光谱 A','参考光谱 B'][j])
         p = self.chart
         p.clear()

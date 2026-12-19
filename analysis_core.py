@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import numpy as np
 
-VERSION = '0.9.0'
+VERSION = '0.9.1'
 COEFF = np.array([[-837.7,-354.7],[-591.7,-253.6],[-590.6,-232.2],[-529.2,-222.7],[-128.2,70.18]])
 PROFILES = {
     '仅回放': ([],0),

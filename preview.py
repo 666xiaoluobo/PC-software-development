@@ -82,9 +82,23 @@ with patch.object(QFileDialog,'getOpenFileName',return_value=('','')), \
      patch.object(QMessageBox,'information') as done:
     win.catalog.review()
     assert '259 份' in done.call_args.args[2]
-win.resize(920,500)
-app.processEvents()
-assert win.viewport.verticalScrollBar().maximum()>0
+for size in [(920,480),(1280,670),(1440,880)]:
+    win.resize(*size)
+    for page in range(10):
+        win.nav.setCurrentRow(page)
+        app.processEvents()
+        view=win.stack.currentWidget()
+        assert not isinstance(view,QScrollArea)
+        assert win.size().toTuple()==size
+        assert win.nav.verticalScrollBar().maximum()==0
+        assert view.width()>=view.minimumSizeHint().width(), (size,page,view.minimumSizeHint())
+        assert view.height()>=view.minimumSizeHint().height(), (size,page,view.minimumSizeHint())
+        if page<3:
+            for control in (win.play,win.chart,win.cal_button,*win.metrics,win.seek):
+                assert control.isVisible() and win.rect().contains(control.mapTo(win,control.rect().bottomRight()))
+        if size==(920,480) and page==1:
+            grab('compact')
+win.catalog.search.setText('厚sio2/湿度-上升')
 win.resize(1440,880)
 app.processEvents()
 win.catalog.grid.setCurrentCell(1,0)
