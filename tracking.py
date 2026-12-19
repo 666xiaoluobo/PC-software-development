@@ -2,6 +2,7 @@
 from dataclasses import dataclass,asdict
 import numpy as np
 from analysis_core import locate
+from preprocessing import filtered,validate,DEFAULT,description
 
 AUTO='全谱寻谷'
 DEFAULTS=dict(smooth=11,prominence=2.,spacing=15.,span=27.,width=0.6,jump=12.,gap=2)
@@ -28,18 +29,21 @@ def options(values):
     return cfg
 
 
-def detect(source,cfg,picks=()):
+def detect(source,cfg,picks=(),smooth=None,band=None):
     if source.error:
         return []
     x=source.x
     y=source.traces[0]
     if len(x)<3 or np.any(np.diff(x)<=0) or not np.isfinite([x,y]).all():
         return []
-    n=cfg['smooth']
-    smooth=np.convolve(np.pad(y,n//2,mode='edge'),np.ones(n)/n,mode='valid')
+    if smooth is None:
+        smooth=filtered(x,y,cfg['smooth'],DEFAULT)
+    lo,hi=band or (x[0],x[-1])
     minima=np.flatnonzero((smooth[1:-1]<smooth[:-2])&(smooth[1:-1]<=smooth[2:]))+1
     candidates=[]
     for i in minima:
+        if not lo-1e-9<=x[i]<=hi+1e-9:
+            continue
         a=x.searchsorted(x[i]-cfg['span']-1e-9)
         b=x.searchsorted(x[i]+cfg['span']+1e-9,side='right')
         sides=(smooth[a:i+1][::-1],smooth[i:b])
@@ -57,6 +61,8 @@ def detect(source,cfg,picks=()):
     for pos in picks:
         if not x[0]<=pos<=x[-1]:
             raise ValueError('人工选择超出波长范围')
+        if not lo<=pos<=hi:
+            continue
         j=int(np.argmin(abs(x-pos)))
         if not any(j==r[0] for r in chosen):
             chosen.append((j,0.,0.,True))
@@ -82,6 +88,8 @@ def detect(source,cfg,picks=()):
         else:
             idx,v,power=i,float(center),float(y[i])
             quality='粗定位 · '+dict(edge='边界',short='点数不足',curvature='曲率',vertex='顶点越界').get(state,state)
+        if not lo-1e-9<=v<=hi+1e-9:
+            continue
         result.append(Dip(v,power,prom,width,int(idx),float(half),quality,manual))
     return result
 
@@ -117,13 +125,18 @@ class Tracks:
         self.sources=sources
         settings=settings or {}
         self.cfg=options(settings.get('cfg',{}))
+        self.process=validate(settings.get('process'),self.cfg['smooth'])
+        self.label=description(self.process,self.cfg['smooth'])
+        self.filtered=[]
         self.picks=settings.get('picks',{})
         self.mapping=list(settings.get('mapping',[]))
         self.frames=[]
         self.count=0
         last={}
         for j,source in enumerate(sources):
-            dots=detect(source,self.cfg,self.picks.get(str(j),[]))
+            curve=None if source.error else filtered(source.x,source.traces[0],self.cfg['smooth'],self.process)
+            self.filtered.append(curve)
+            dots=detect(source,self.cfg,self.picks.get(str(j),[]),curve,self.process['band'])
             active={k:v for k,(t,v) in last.items() if j-t<=self.cfg['gap']+1}
             matches=assign(active,dots,self.cfg['jump'])
             frame={}
@@ -142,7 +155,10 @@ class Tracks:
                 raise ValueError('所选四谷没有同时通过双方法且按波长递增的帧，请核对映射')
 
     def settings(self):
-        return dict(cfg=self.cfg,mapping=self.mapping,picks=self.picks)
+        settings=dict(cfg=self.cfg,mapping=self.mapping,picks=self.picks)
+        if self.process!=DEFAULT:
+            settings['process']=self.process
+        return settings
 
     def mapped(self,frame):
         empty=np.array([])

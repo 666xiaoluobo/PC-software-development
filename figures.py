@@ -52,18 +52,21 @@ def paint(p,title,xlabel,ylabel,bounds,series,marks):
     p.rotate(-90)
     text(-310,-24,620,48,ylabel)
     p.restore()
-    columns=min(12,max(1,len(series))) if len(series)>8 else max(1,len(series))
+    keys=list(range(len(series)))
+    if len(keys)>24 and all(line[0].startswith('#') for line in series):
+        keys=np.linspace(0,len(series)-1,8,dtype=int).tolist()
+    positions={key:i for i,key in enumerate(keys[:24])}
+    columns=min(12,max(1,len(keys)))
     width=1420/columns
-    multiple=len(series)>columns
+    multiple=len(keys)>columns
     for idx,(name,x,y,color,dots) in enumerate(series):
         if not len(x):
             continue
-        left=100+(idx%columns)*width
-        ykey=(88+33*(idx//columns)) if multiple else 110
-        if multiple and idx>=columns*2:
-            ykey=None
-        p.setPen(QPen(QColor(color),5))
-        if ykey is not None:
+        if idx in positions:
+            slot=positions[idx]
+            left=100+(slot%columns)*width
+            ykey=(88+33*(slot//columns)) if multiple else 110
+            p.setPen(QPen(QColor(color),5))
             p.drawLine(QPointF(left,ykey),QPointF(left+30,ykey))
             text(left+31,ykey-20,width-32,40,name.split()[0] if multiple else name)
         p.save()

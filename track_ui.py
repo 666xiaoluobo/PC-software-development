@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QLabel,QTabWidget,QWidget,QFo
 from editors import line,action,fill,table,warning
 from records import export_rows
 from tracking import Tracks,DEFAULTS,AUTO
+from filter_panel import FilterPanel
 
 
 def export_tracks(t,path):
@@ -40,7 +41,7 @@ def pick(w,event):
         w.status.setText(f'P{k+1}  '+('已选中' if w.trends.checks[k].isChecked() else '已取消')+' · Ctrl 单击切换轨迹，Shift 单击补选')
 
 
-def edit(w,nm=None):
+def edit(w,nm=None,filters=False):
     w.stop()
     t=w.tracks
     if not t:
@@ -78,10 +79,12 @@ def edit(w,nm=None):
         spin=QSpinBox() if type(DEFAULTS[name])==int else QDoubleSpinBox()
         spin.setRange(0,101 if name=='smooth' else 50 if name=='gap' else 2000)
         spin.setValue(t.cfg[name])
-        form.addRow(label,spin)
+        if name!="smooth":
+            form.addRow(label,spin)
         fields[name]=spin
     def reset():
         for key,v in DEFAULTS.items():
+            if key=='smooth': continue
             fields[key].setValue(v)
     form.addRow(action('恢复默认参数',reset))
     mapping=QWidget()
@@ -104,6 +107,10 @@ def edit(w,nm=None):
             field.setCurrentIndex(0)
     form.addRow(action('解除映射',clear))
     form.addRow(QLabel('仅映射完整且四谷均通过双方法检查时允许试算。映射本身不能证明标定适用。'))
+    panel=FilterPanel(t,i,fields['smooth'])
+    tabs.addTab(panel,'滤波与波段')
+    if filters:
+        tabs.setCurrentWidget(panel)
     layout.addWidget(QLabel('应用将清除参考与当前标定。修改参数或人工中心会解除映射，请复核新编号后再指定。'))
     def save():
         path,_=QFileDialog.getSaveFileName(dlg,'导出已应用的整批轨迹','全谱轨迹.csv','CSV (*.csv)')
@@ -124,10 +131,13 @@ def edit(w,nm=None):
             else:
                 picks.pop(str(i),None)
             ids=[c.currentData() for c in combos if c.currentIndex()]
-            changed=cfg!=t.cfg or picks!=t.picks
+            process=panel.config()
+            if process["method"] in (0,2):
+                cfg["smooth"]=t.cfg["smooth"]
+            changed=cfg!=t.cfg or picks!=t.picks or process!=t.process
             if changed and ids and ids!=t.mapping:
                 raise ValueError('请先应用寻谷参数，再核对轨迹并设置映射')
-            new=Tracks(t.sources,dict(cfg=cfg,picks=picks,mapping=[] if changed else ids))
+            new=Tracks(t.sources,dict(cfg=cfg,picks=picks,mapping=[] if changed else ids,process=process))
         except ValueError as exc:
             warning(dlg,exc)
             return
@@ -137,4 +147,6 @@ def edit(w,nm=None):
     if dlg.exec():
         w.reprocess()
         w.files.setCurrentRow(i)
+        if filters and not w.channel.currentIndex():
+            w.inspector.view.setCurrentIndex(1 if w.tracks.process['method'] else 0)
         w.status.setText('已更新全谱轨迹 · 存档可保留参数、人工中心和映射')

@@ -4,6 +4,9 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtWidgets import QComboBox,QLabel,QWidget,QHBoxLayout,QFileDialog
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QPushButton,QMenu,QSizePolicy
+import track_ui
 from editors import action,warning
 from figures import COLORS,write_chart
 
@@ -22,17 +25,32 @@ class Inspector(QWidget):
         self.status=QLabel()
         row=QHBoxLayout(self)
         row.setContentsMargins(0,0,0,0)
-        for obj in (self.focus,self.zoom,action('叠加当前帧',self.pin),action('清除叠加',self.clear),self.status):
+        self.view=QComboBox()
+        self.view.addItems(['当前原谱','原谱对照','整批原谱','整批滤波'])
+        self.view.currentIndexChanged.connect(w.render)
+        self.processing=action('预处理',lambda:track_ui.edit(w,filters=True))
+        self.processing.setToolTip('预览滤波方式，拖动或输入搜索波段')
+        pin=QPushButton('固定')
+        menu=QMenu(pin)
+        menu.addAction('固定当前原谱（最多 3 帧）',self.pin)
+        menu.addAction('清除固定',self.clear)
+        pin.setMenu(menu)
+        self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        for obj in (self.view,self.processing,self.focus,self.zoom,pin,self.status):
             row.addWidget(obj)
-        row.addStretch()
+        row.setStretch(5,1)
 
     def reset(self):
+        self.view.blockSignals(True)
+        self.view.setCurrentIndex(0)
+        self.view.blockSignals(False)
         self.pins.clear()
         self.focus.blockSignals(True)
         self.focus.setCurrentIndex(0)
         self.focus.blockSignals(False)
 
     def pin(self):
+        self.view.setCurrentIndex(0)
         i=self.w.files.currentRow()
         if i not in self.pins:
             self.pins=(self.pins+[i])[-3:]
@@ -65,17 +83,65 @@ class Inspector(QWidget):
         self.focus.setEnabled(not j)
         if w.nav.currentRow()!=2:
             return
-        for n in self.pins:
-            if n==i:
-                continue
-            f=w.seq[n]
-            color=COLORS[len(self.lines)+1]
-            p.plot(f[1],f[2][j],pen=pg.mkPen(color,width=1.6))
-            self.lines.append((f[0],f[1],f[2][j],color,False))
+        enabled=w.tracks is not None and not j
+        self.processing.setEnabled(enabled)
+        for option in (1,3):
+            self.view.model().item(option).setEnabled(enabled)
+        mode=self.view.currentIndex()
+        if not enabled and mode in (1,3):
+            self.view.blockSignals(True)
+            self.view.setCurrentIndex(0)
+            self.view.blockSignals(False)
+            mode=0
+        self.status.setText('')
+        self.status.setToolTip('')
+        if enabled and w.tracks.process['band']:
+            lo,hi=w.tracks.process['band']
+            for edge in (lo,hi):
+                p.addLine(x=edge,pen=pg.mkPen('#159783',style=Qt.DashLine))
+        if mode>=2:
+            p.clear()
+            self.lines=[]
+            self.marks=[]
+            self.focus.setEnabled(False)
+            self.zoom.setEnabled(False)
+            for n,f in enumerate(w.seq):
+                curve=f[2][j] if mode==2 else w.tracks.filtered[n]
+                if curve is None:
+                    continue
+                color=QColor.fromHsv(int(225-205*n/max(len(w.seq)-1,1)),195,235 if w.dark else 186).name()
+                item=p.plot(f[1],curve,pen=pg.mkPen(color,width=2.6 if n==i else 1.2))
+                item.setZValue(1 if n==i else 0)
+                self.lines.append((f'#{n+1}',f[1],curve,color,False))
+            p.autoRange(padding=.05)
+            extra=' · '+w.tracks.label if mode==3 else ''
+            w.caption.setText(f'{self.view.currentText()} · {len(self.lines)}/{len(w.seq)} 帧'+extra)
+            w.caption.setToolTip('蓝 → 橙，按文件顺序，当前帧加粗。异常网格不显示滤波曲线。')
+            self.status.setText('蓝 → 橙')
+            return
+        if mode==1:
+            curve=w.tracks.filtered[i]
+            self.lines[0]=('C 原谱',x,y,COLORS[0],False)
+            if curve is not None:
+                p.plot(x,curve,pen=pg.mkPen('#ec852e',width=2))
+                self.lines.append((w.tracks.label,x,curve,'#d27519',False))
+                self.status.setText(w.tracks.label)
+                self.status.setToolTip(w.tracks.label)
+            else:
+                self.status.setText('网格异常')
+                self.status.setToolTip('波长网格异常 · 仅显示原谱')
+        else:
+            for n in self.pins:
+                if n==i:
+                    continue
+                f=w.seq[n]
+                color=COLORS[len(self.lines)+1]
+                p.plot(f[1],f[2][j],pen=pg.mkPen(color,width=1.6))
+                self.lines.append((f[0],f[1],f[2][j],color,False))
+            self.status.setText(f'固定 {len(self.pins)}/3')
+            self.status.setToolTip(' · '.join(w.seq[n][0] for n in self.pins))
         k=self.focus.currentIndex()-1 if not j else -1
         self.zoom.setEnabled(k in peaks)
-        self.status.setText(f'已固定 {len(self.pins)} / 3')
-        self.status.setToolTip(' · '.join(w.seq[n][0] for n in self.pins))
         if k not in peaks:
             if k>=0:
                 self.status.setText('该谷未定位')
@@ -103,8 +169,8 @@ class Inspector(QWidget):
             fitted=np.polyval(poly,smooth-x[idx])
             rms=np.sqrt(np.mean((np.polyval(poly,xs-x[idx])-ys)**2))
             p.plot(xs,ys,pen=None,symbol='o',symbolSize=6,symbolBrush=w.accent)
-            p.plot(smooth,fitted,pen=pg.mkPen(COLORS[1],width=2.5))
-            self.lines.append(('二次拟合',smooth,fitted,COLORS[1],False))
+            p.plot(smooth,fitted,pen=pg.mkPen(COLORS[3],width=2.5))
+            self.lines.append(('二次拟合',smooth,fitted,COLORS[3],False))
             self.lines[0]=(name,x,y,COLORS[0],(xs[0],xs[-1]))
             self.status.setText(f'RMS {rms:.4f} dB')
             self.status.setToolTip(f'窗口 {seed-half:.3f} 至 {seed+half:.3f} nm · 11 点二次拟合')
@@ -134,7 +200,13 @@ class Inspector(QWidget):
             args=(title,p.getAxis('bottom').labelText,p.getAxis('left').labelText,p.viewRange(),lines,[])
         else:
             label=('模拟光谱' if w.sim else '实验光谱')+'  /  Trace '+'CAB'[j]
-            if w.nav.currentRow()==2 and self.focus.currentIndex() and not j and self.focus.currentIndex()-1 in w.peaks(i):
+            if w.nav.currentRow()==2:
+                label+=' · '+self.view.currentText()
+                if self.view.currentIndex()>=2:
+                    label+=f' · {len(self.lines)} 帧（# 为批内序号）'
+                if w.tracks and self.view.currentIndex() in (1,3):
+                    label+=' · '+w.tracks.label
+            if w.nav.currentRow()==2 and self.view.currentIndex()<2 and self.focus.currentIndex() and not j and self.focus.currentIndex()-1 in w.peaks(i):
                 label+='  /  '+self.focus.currentText()
             args=(label,'波长 (nm)','功率 (dBm)' if j else '归一化光谱 (dB)',w.chart.viewRange(),self.lines,self.marks)
         if not any(np.isfinite(r[2]).any() for r in args[-2]):

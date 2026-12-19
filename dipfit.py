@@ -35,7 +35,7 @@ class Fit:
     rms: float
 
 
-def fit_batch(seq,known,axis,simulation=False):
+def fit_batch(seq,known,axis,simulation=False,metric=0):
     """Center and scale both predictors. Display partial response at mean nuisance input."""
     points=[]
     for row in seq:
@@ -61,9 +61,13 @@ def fit_batch(seq,known,axis,simulation=False):
     if len(x)<=design.shape[1] or np.linalg.cond(design)>1e6:
         raise ValueError('工况点太少或温湿度共线，无法区分灵敏度')
     z=np.asarray(b,dtype=float)
-    centered=(z-z.mean(axis=0))*1000
+    if metric not in (0,1,2):
+        raise ValueError('未知响应量')
+    centered=(z-z.mean(axis=0))*(1000 if metric==0 else 1)
     beta=np.linalg.lstsq(design,centered,rcond=None)[0]
     adjusted=centered-normalized[:,1,None]*beta[2] if joint else centered
+    if metric:
+        adjusted=adjusted+z.mean(axis=0)
     results=[]
     for k,y in enumerate(adjusted.T):
         slope=beta[1,k]/scale[0]
@@ -79,14 +83,14 @@ def rank(dips,coeff,axis):
     return sorted(dips,key=lambda k:-abs(coeff[k,axis]))
 
 
-def fit_tracks(tracks,known,axis):
+def fit_tracks(tracks,known,axis,metric=0):
     """Each P track gets its own eligible samples, independent of other missing dips."""
     results=[]
     for k in range(tracks.count):
-        samples=[(s.path.name,None,None,[f[k].nm],f[k].status)
+        samples=[(s.path.name,None,None,[f[k].db if metric==2 else f[k].nm],f[k].status)
                  for s,f in zip(tracks.sources,tracks.frames) if k in f]
         try:
-            fit=fit_batch(samples,known,axis)[0]
+            fit=fit_batch(samples,known,axis,metric=metric)[0]
         except ValueError:
             continue
         fit.dip=k

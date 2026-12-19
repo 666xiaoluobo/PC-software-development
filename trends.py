@@ -40,6 +40,23 @@ class Trends:
             self.order.addAction(item)
         self.order.actions()[0].setChecked(True)
         self.order.triggered.connect(lambda *_:w.render())
+        self.response=QPushButton('Δλ')
+        response_menu=QMenu(self.response)
+        self.response.setMenu(response_menu)
+        self.yaxis=QActionGroup(response_menu)
+        for label in ('波长变化 Δλ (pm)','谐振波长 λ (nm)','谷底强度 C (dB)'):
+            item=response_menu.addAction(label)
+            item.setCheckable(True)
+            self.yaxis.addAction(item)
+        self.yaxis.actions()[0].setChecked(True)
+        response_menu.addSeparator()
+        self.errors=response_menu.addAction('显示残差')
+        self.errors.setCheckable(True)
+        self.errors.toggled.connect(w.render)
+        self.yaxis.triggered.connect(lambda *_:w.render())
+        response_menu.addAction('导出拟合参数 CSV',self.export_fits)
+        self.response.setToolTip('选择拟合量、切换残差或导出拟合参数')
+        heading.addWidget(self.response)
         self.edit=action('工况',self.edit_inputs)
         heading.addWidget(self.edit)
         self.info=QLabel()
@@ -128,6 +145,17 @@ class Trends:
         if dlg.exec():
             w.render()
 
+    def export_fits(self):
+        self.w.stop()
+        if not self.fit_rows:
+            return warning(self.w,ValueError('没有可导出的拟合结果'))
+        path,_=QFileDialog.getSaveFileName(self.w,'拟合参数','拟合参数.csv','CSV (*.csv)')
+        if path:
+            try:
+                export_rows(path,self.fit_rows)
+            except (ValueError,OSError) as exc:
+                warning(self.w,exc)
+
     def draw(self,i):
         w=self.w
         p=w.trend
@@ -135,6 +163,13 @@ class Trends:
         self.lines=[]
         mode=self.metric.currentIndex()
         fit=mode in (7,8)
+        self.fit_rows=[]
+        self.response.setVisible(fit)
+        metric=self.yaxis.actions().index(self.yaxis.checkedAction())
+        unit_y=['pm','nm','dB'][metric]
+        symbol=['Δλ','λ','C'][metric]
+        residual=self.errors.isChecked()
+        self.response.setText(symbol+('差' if residual else ''))
         for item in self.order.actions():
             item.setVisible(not fit)
         self.choose.setVisible(mode in (1,2,3,7,8))
@@ -193,37 +228,55 @@ class Trends:
                 axis=mode-7
                 unit=['%RH','°C'][axis]
                 p.setLabel('bottom',('模拟 Δ' if w.sim else '')+['湿度 (%RH)','温度 (°C)'][axis])
-                p.setLabel('left','校正 Δλ (pm)')
+                p.setLabel('left',('残差' if residual else '校正 '+symbol)+f' ({unit_y})')
                 known={} if w.sim else self.inputs.get(w.temp_key(),{})
                 if not w.sim and not known:
                     return message('点击“工况”填写独立温湿度记录')
                 try:
-                    results=fit_tracks(w.tracks,known,axis) if w.tracks else fit_batch(seq,known,axis,w.sim)
+                    if w.tracks:
+                        results=fit_tracks(w.tracks,known,axis,metric)
+                    else:
+                        samples=seq
+                        if metric==2:
+                            samples=[(*r[:3],[w.inspector.marker(j,k,v) for k,v in enumerate(r[3])],*r[4:])
+                                     for j,r in enumerate(seq)]
+                        results=fit_batch(samples,known,axis,w.sim,metric)
                 except ValueError as exc:
                     return message(str(exc))
                 results=[f for f in results if f.dip in dips]
                 if not results:
                     return message('所选轨迹缺少独立工况或一致定位帧')
                 best=results[0]
-                self.title+=f' · {prefix}{best.dip+1}  {best.slope:+.2f} pm/{unit}'
-                details=[f'首位有效 {len(best.x)} 帧，按所选谷的灵敏度绝对值排序。单位 pm/{unit}。',
-                         '波长相对均值，另一变量按均值校正。R² 为校正后拟合优度。']
+                digits=5 if metric==1 else 2 if metric==0 else 4
+                first_r2='—' if best.r2 is None else f'{best.r2:.4f}'
+                self.title+=f' · {prefix}{best.dip+1}   {symbol} = {best.slope:+.{digits}f} x {best.intercept:+.9g}    R² {first_r2}    RMSE {best.rms:.3g} {unit_y}'
+                if residual:
+                    self.title+=' · 残差'
+                details=[f'斜率单位 {unit_y}/{unit}，按绝对值排序，截距与 RMSE 单位 {unit_y}。',
+                         ('波移以均值为零。' if not metric else '')+'另一变量按均值校正，R² 按校正散点计算。']
+                self.fit_rows=[['来源','自变量','响应量','轨迹','样本数','斜率','斜率单位','截距','R²','RMSE','响应单位']]
                 for f in results:
                     k=f.dip
                     r2='—' if f.r2 is None else f'{f.r2:.5f}'
-                    details.append(f'{prefix}{k+1}   N={len(f.x)}   k={f.slope:+.3f}   b={f.intercept:.3f} pm   R²={r2}   RMS={f.rms:.3f} pm')
+                    details.append(f'{prefix}{k+1}   N={len(f.x)}   y={f.slope:+.6g} x {f.intercept:+.9g}   R²={r2}   RMSE={f.rms:.4g}')
+                    self.fit_rows.append([w.scope(),unit,symbol,f'{prefix}{k+1}',len(f.x),f.slope,
+                                          unit_y+'/'+unit,f.intercept,f.r2,f.rms,unit_y])
                     x=np.array([min(f.x),max(f.x)])
                     y=f.slope*x+f.intercept
-                    self.lines.append((f'{prefix}{k+1} {f.slope:+.2f}',x,y,ink(k),{'samples':(f.x,f.y)}))
-                for f,(_,x,y,_,_) in reversed(list(zip(results,self.lines))):
+                    scatter=f.y
+                    if residual:
+                        scatter=f.y-(f.slope*f.x+f.intercept)
+                        y=np.zeros_like(x)
+                    self.lines.append((f'{prefix}{k+1} {f.slope:+.{digits}f}',x,y,ink(k),{'samples':(f.x,scatter)}))
+                for f,(_,x,y,_,dots) in reversed(list(zip(results,self.lines))):
                     color=colors[f.dip]
-                    p.plot(f.x,f.y,pen=None,symbol='o',symbolSize=6,symbolBrush=color,symbolPen=None)
+                    p.plot(*dots['samples'],pen=None,symbol='o',symbolSize=6,symbolBrush=color,symbolPen=None)
                     p.plot(x,y,pen=pg.mkPen(color,width=3 if f is best else 1.3))
                 keys=[f.dip for f in results]
-                if w.width()<1150:
-                    summary=f'{prefix}{best.dip+1} {best.slope:+.4g} pm/{unit}'
+                if w.width()<1100:
+                    summary=f'{prefix}{best.dip+1} 详情'
                 else:
-                    summary=legend(keys)+f' &nbsp; {best.slope:+.2f} pm/{unit}'
+                    summary=legend(keys[:3])+f' &nbsp; {best.slope:+.{digits}f} {unit_y}/{unit}'
                 info(summary,'\n'.join(details))
                 p.autoRange(padding=.1)
                 return

@@ -129,7 +129,7 @@ def generate(w,path):
         rect(x,621,166,56,LIGHT)
         text(658,key,x+10,9,MUTED)
         text(632,value,x+10,17,BLUE)
-    text(592,'01    当前帧归一化光谱 C',size=13)
+    text(592,'01    当前帧归一化光谱 C'+('    /    寻谷 '+w.tracks.label if w.tracks else ''),size=12)
     chart(c,39,372,517,195,current[1],current[2][0],w.peaks(i) if w.tracks else current[3])
     text(312,'02    当前帧与批次质量',size=13)
     if w.tracks:
