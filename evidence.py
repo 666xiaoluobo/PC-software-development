@@ -54,7 +54,7 @@ def current(w,target):
         root=Path(temp)
         f=w.seq[w.files.currentRow()]
         if not w.sim:
-            for r in w.data[w.group.currentData()]:
+            for r in w.sources:
                 if digest(r.path.read_bytes())!=r.digest:
                     raise ValueError('磁盘原谱已变化，请重新打开目录')
         generate(w,root/'实验报告.pdf')

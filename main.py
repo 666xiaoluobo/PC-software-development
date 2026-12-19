@@ -360,6 +360,10 @@ class Window(QWidget):
             self.status.setText('设备请求正在结束，请待完成后再关闭')
             event.ignore()
             return
+        if self.devices.pending and QMessageBox.question(self,'有未保存的光谱',
+                '保存失败。确定放弃此帧并退出？',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
+            event.ignore()
+            return
         if self.worker and self.worker.isRunning():
             self.worker.wait()
         self.store.db.close()
@@ -491,8 +495,38 @@ class Window(QWidget):
             b.setStyleSheet('background:#1165cd;color:white' if on else '')
         self.reload()
 
+    def select_frames(self,indices,current):
+        self.stop()
+        batch=self.data[self.group.currentData()]
+        if self.tracks:
+            target=(self.group.currentData(),tuple((batch[i].path.name,batch[i].digest) for i in indices))
+            picks={self.indices[int(i)]:v for i,v in self.tracks.picks.items()}
+            prior=self.track_settings.get(target,{}).get('picks',{})
+            for j,v in prior.items():
+                if indices[int(j)] not in self.indices:
+                    picks[indices[int(j)]]=v
+            self.track_settings[target]=dict(cfg=self.tracks.cfg,process=self.tracks.process,
+                picks={str(j):picks[i] for j,i in enumerate(indices) if i in picks})
+        old=self.temp_key()
+        if self.tracks:
+            self.track_settings[self.track_key()]=self.tracks.settings()
+        self.indices=indices
+        self.sources=[batch[i] for i in indices]
+        new=self.temp_key()
+        for store in (self.session_temps,self.trends.inputs):
+            saved=store.setdefault(new,{})
+            saved.update({name:store[old][name] for name,_ in new if name in store.get(old,{})})
+        self.temps=self.session_temps[new]
+        view=self.inspector.view.currentIndex()
+        self.reprocess()
+        self.files.setCurrentRow(indices.index(current) if current in indices else 0)
+        self.inspector.view.setCurrentIndex(view)
+        self.status.setText(f'已选 {len(indices)} / {len(batch)} 帧 · 已重新分析，请复核轨迹编号和参考帧')
+
     def reload(self):
         self.stop()
+        self.sources=[] if self.sim else self.data[self.group.currentData()]
+        self.indices=list(range(len(self.model if self.sim else self.sources)))
         self.temps={} if self.sim else self.session_temps.get(self.temp_key(),{})
         self.methods.parentWidget().setVisible(not self.sim)
         if self.sim:
@@ -518,10 +552,13 @@ class Window(QWidget):
         self.update_interval()
         self.tracks=None
         if not self.sim and self.profile.currentText()==AUTO:
-            self.tracks=Tracks(self.data[self.group.currentData()],self.track_settings.get(self.track_key()))
+            self.tracks=Tracks(self.sources,self.track_settings.get(self.track_key()))
             self.seq=self.tracks.sequence()
         else:
-            self.seq = self.model if self.sim else prepare(self.data[self.group.currentData()],self.profile.currentText(),self.windows)
+            self.seq = self.model if self.sim else prepare(self.sources,self.profile.currentText(),self.windows)
+        self.inspector.choose.setVisible(not self.sim)
+        self.subset=not self.sim and len(self.sources)!=len(self.data[self.group.currentData()])
+        self.inspector.choose.setText(f'选帧 {len(self.seq)}' if self.subset else '选帧')
         self.track_button.setVisible(self.tracks is not None)
         self.algorithm.setEnabled(not self.tracks or bool(self.tracks.mapping))
         self.chart.setToolTip('Ctrl 单击切换最近轨迹 · Shift 单击补谷' if self.tracks else '')
@@ -558,6 +595,8 @@ class Window(QWidget):
         label='模拟' if self.sim else self.group.currentData()+' / '+self.profile.currentText()
         if self.tracks:
             label+=' / '+self.mapping_label()+' / '+hashlib.sha256(dump(self.tracks.settings()).encode()).hexdigest()[:12]
+        if self.subset:
+            label+=' / 选帧 '+','.join(str(i+1) for i in self.indices)
         return label
 
     def mapping_label(self):
@@ -569,7 +608,7 @@ class Window(QWidget):
         return dict(enumerate(self.seq[i][3]))
 
     def hashes(self):
-        return [r.digest for r in self.data[self.group.currentData()]]
+        return [r.digest for r in self.sources]
 
     def cal_label(self):
         return f'标定 #{self.cal_id}' if self.cal_id else '第五章名义系数'
@@ -578,7 +617,7 @@ class Window(QWidget):
         return self.group.currentData(),self.temp_key()
 
     def temp_key(self):
-        return tuple((r.path.name,r.digest) for r in self.data[self.group.currentData()])
+        return tuple((r.path.name,r.digest) for r in self.sources)
 
     def edit_temperatures(self):
         self.stop()
@@ -599,7 +638,7 @@ class Window(QWidget):
         if self.sim:
             return ('','','','','')
         group=self.group.currentData()
-        r=self.data[group][i]
+        r=self.sources[i]
         return self.register.get((group,r.path.name,r.digest))
 
     def inapplicable(self,i):
@@ -674,7 +713,7 @@ class Window(QWidget):
             return
         self.counter.setText(f'{i+1} / {len(self.seq)}')
         self.info.setToolTip(f'{name} · {len(x)} 点')
-        self.info.setText(f'{name[:16]} · {len(x)} 点')
+        self.info.setText((f'#{self.indices[i]+1} ' if self.subset else '')+f'{name[:16]} · {len(x)} 点')
         self.caption.setText(('模拟采集    /    ' if self.sim else '本地原谱    /    ')+['归一化光谱 C','输出光谱 A','参考光谱 B'][j])
         p = self.chart
         p.clear()
@@ -790,7 +829,7 @@ class Window(QWidget):
             details=[]
             r,reason=self.estimate(i,details)
             d=details[0] if details else None
-            digest='' if self.sim else self.data[src][i].digest
+            digest='' if self.sim else self.sources[i].digest
             ref=self.seq[self.ref][0] if self.ref is not None else ''
             dt=self.delta(i)
             rows.append([src,f[0],f[4],*f[3],*(['']*(4-len(f[3]))),*(f[5:] or ['','']),VERSION,digest,
@@ -808,6 +847,10 @@ class Window(QWidget):
                 if not self.tracks.mapping:
                     row[21]='未映射'
                     row[22]=''
+        if self.subset:
+            rows[0].append('原批次序号')
+            for row,n in zip(rows[1:],self.indices):
+                row.append(n+1)
         return rows
 
     def save(self,path):
@@ -835,9 +878,14 @@ class Window(QWidget):
             return
         src=first['来源']
         ids=[(r['编号'],r['SHA256']) for r in frames]
-        if src not in self.data or ids!=[(s.path.name,s.digest) for s in self.data[src]]:
+        batch=self.data.get(src,[])
+        indices=([int(r['原批次序号'])-1 for r in frames] if '原批次序号' in first
+                 else list(range(len(batch))))
+        if (not batch or indices!=sorted(set(indices)) or min(indices)<0 or max(indices)>=len(batch)
+            or ids!=[(batch[i].path.name,batch[i].digest) for i in indices]):
             raise ValueError('原谱目录、文件名或哈希不匹配。请先打开存档时的数据根目录。')
-        if any(hashlib.sha256(s.path.read_bytes()).hexdigest()!=s.digest for s in self.data[src]):
+        selected=[batch[i] for i in indices]
+        if any(hashlib.sha256(s.path.read_bytes()).hexdigest()!=s.digest for s in selected):
             raise ValueError('磁盘原谱已变化，请重新扫描数据目录')
         method=self.algorithm.findText(first['方法'])
         profile=self.profile.findText(first['定位配置'])
@@ -853,8 +901,9 @@ class Window(QWidget):
             matrix=np.array(data['k'])
         self.mode(False)
         self.group.setCurrentIndex(self.group.findData(src))
+        self.indices,self.sources=indices,selected
         if first['定位配置']==AUTO:
-            saved=Tracks(self.data[src],json.loads(first['全谱配置_json']))
+            saved=Tracks(selected,json.loads(first['全谱配置_json']))
             self.track_settings[self.track_key()]=saved.settings()
         self.profile.setCurrentIndex(profile)
         self.reprocess()

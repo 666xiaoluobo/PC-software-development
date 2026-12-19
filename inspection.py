@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QPushButton,QMenu,QSizePolicy
 import track_ui
+import frames
 from editors import action,warning
 from figures import COLORS,write_chart
 
@@ -28,6 +29,8 @@ class Inspector(QWidget):
         self.view=QComboBox()
         self.view.addItems(['当前原谱','原谱对照','整批原谱','整批滤波'])
         self.view.currentIndexChanged.connect(w.render)
+        self.choose=action('选帧',lambda:frames.choose(w))
+        self.choose.setToolTip('按原批次序号勾选或输入范围，应用到回放、分析及导出')
         self.processing=action('预处理',lambda:track_ui.edit(w,filters=True))
         self.processing.setToolTip('预览滤波方式，拖动或输入搜索波段')
         pin=QPushButton('固定')
@@ -36,9 +39,9 @@ class Inspector(QWidget):
         menu.addAction('清除固定',self.clear)
         pin.setMenu(menu)
         self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-        for obj in (self.view,self.processing,self.focus,self.zoom,pin,self.status):
+        for obj in (self.view,self.choose,self.processing,self.focus,self.zoom,pin,self.status):
             row.addWidget(obj)
-        row.setStretch(5,1)
+        row.setStretch(6,1)
 
     def reset(self):
         self.view.blockSignals(True)
@@ -112,7 +115,7 @@ class Inspector(QWidget):
                 color=QColor.fromHsv(int(225-205*n/max(len(w.seq)-1,1)),195,235 if w.dark else 186).name()
                 item=p.plot(f[1],curve,pen=pg.mkPen(color,width=2.6 if n==i else 1.2))
                 item.setZValue(1 if n==i else 0)
-                self.lines.append((f'#{n+1}',f[1],curve,color,False))
+                self.lines.append((f'#{w.indices[n]+1}',f[1],curve,color,False))
             p.autoRange(padding=.05)
             extra=' · '+w.tracks.label if mode==3 else ''
             w.caption.setText(f'{self.view.currentText()} · {len(self.lines)}/{len(w.seq)} 帧'+extra)

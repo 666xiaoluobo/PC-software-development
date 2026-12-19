@@ -77,6 +77,31 @@ assert len(win.inspector.lines)==10
 grab('overlay')
 win.inspector.save(out/'整批叠加.pdf')
 snap_filter=win.snapshot()
+from PySide6.QtWidgets import QLineEdit
+def select_some():
+    dlg=app.activeModalWidget()
+    line=dlg.findChild(QLineEdit)
+    line.setText('1:2:5,8,10')
+    line.textEdited.emit(line.text())
+    app.processEvents()
+    dlg.grab().save(str(out/'choose.png'))
+    next(b for b in dlg.findChildren(QPushButton) if b.text()=='应用').click()
+QTimer.singleShot(80,select_some)
+win.inspector.choose.click()
+assert win.indices==[0,2,4,7,9] and len(win.seq)==5
+assert [line[0] for line in win.inspector.lines]==['#1','#3','#5','#8','#10']
+grab('selected')
+subset=win.snapshot()
+assert [r[10] for r in subset[1:]]==[win.data[win.group.currentData()][i].digest for i in win.indices]
+win.restore(subset)
+assert win.indices==[0,2,4,7,9]
+win.files.setCurrentRow(4)
+assert list(win.trends.lines[0][1])==[1,3,5,8,10]
+win.select_frames([4],4)
+assert len(win.seq)==1
+win.select_frames(list(range(10)),4)
+assert not win.subset
+
 win.track_settings.clear()
 win.reprocess()
 win.restore(snap_filter)
@@ -262,7 +287,20 @@ assert request('超时') is None
 assert request('断连') is None
 assert request('正常',False) is None
 assert request('正常').shape==(2001,4)
+dev=win.devices
+folder=Path(dev.folder.text())
+assert [p.name for p in folder.glob('*.csv')]==['1.csv']
+assert request('正常').shape==(2001,4)
+assert (folder/'2.csv').is_file() and dev.nextfile.text()=='下一帧 3.csv'
 grab('devices')
+from unittest.mock import patch
+with patch('workbench.save_frame',side_effect=PermissionError('模拟写入失败')):
+    assert request('正常').shape==(2001,4)
+    assert dev.pending and not dev.sweep.isEnabled() and not dev.source.isEnabled()
+dev.save.click()
+assert not dev.pending and (folder/'3.csv').is_file() and dev.sweep.isEnabled()
+assert request('点数不符') is None and not (folder/'4.csv').exists()
+
 win.nav.setCurrentRow(1)
 win.algorithm.setCurrentIndex(1)
 win.dt.setValue(2.5)

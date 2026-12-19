@@ -199,7 +199,7 @@ class Trends:
             return message('请选择分析指标')
         seq=w.seq
         rows=seq[:i+1]
-        ids=np.arange(i+1)*w.sim_config['period']/1000 if w.sim else np.arange(1,i+2)
+        ids=np.arange(i+1)*w.sim_config['period']/1000 if w.sim else np.array(w.indices[:i+1])+1
         selected=[k for k,c in enumerate(self.checks) if c.isChecked()]
         prefix=self.prefix
         colors=[self.color(k) for k in range(max(4,len(self.checks)))]
@@ -306,7 +306,7 @@ class Trends:
                 if not self.lines:
                     return message('当前范围或参考帧缺少所选谷位')
                 info(legend(dips[:4])+(f' +{len(dips)-4}' if len(dips)>4 else ''),'\n'.join(details))
-                p.setXRange(1,max(2,len(seq)),padding=.02)
+                p.setXRange(1,max(2,w.indices[-1]+1),padding=.02)
                 p.enableAutoRange('y')
                 return
             coeff=w.k if not w.sim and w.k is not None else COEFF[4:] if n==1 else COEFF[:4]
@@ -372,5 +372,5 @@ class Trends:
                 info('ΔRH / ΔT','蓝色 ΔRH (%RH) · 橙色 ΔT (°C)')
         if not self.lines:
             return message('截至当前帧无可用读数')
-        p.setXRange(0 if w.sim else 1,max(.1,(len(seq)-1)*w.sim_config['period']/1000) if w.sim else max(2,len(seq)),padding=.02)
+        p.setXRange(0 if w.sim else 1,max(.1,(len(seq)-1)*w.sim_config['period']/1000) if w.sim else max(2,w.indices[-1]+1),padding=.02)
         p.enableAutoRange('y')

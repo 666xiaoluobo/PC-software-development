@@ -137,6 +137,8 @@ class Catalog(QWidget):
             w=self.w
             w.mode(False)
             w.group.setCurrentIndex(w.group.findData(k[0]))
+            if w.subset:
+                w.reload()
             w.nav.setCurrentRow(1)
             w.files.setCurrentRow(next(i for i,f in enumerate(w.seq) if f[0]==k[1]))
 
