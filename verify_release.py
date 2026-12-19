@@ -56,6 +56,10 @@ def verify(full,exe):
                 raise RuntimeError('打包报告检查失败')
             record(f'目录版 {name} 启动、生成 {pages} 页中文报告并退出，检查通过。')
     record('已完成本次选择的测试范围。')
+    if full:
+        from evidence import release_evidence
+        release_evidence(out)
+        print('验收包已完成逐文件 SHA-256 复核。')
 
 
 if __name__=='__main__':

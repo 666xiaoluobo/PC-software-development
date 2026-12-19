@@ -84,6 +84,7 @@ def generate(w,path):
     states=Counter(r['状态'] for r in data)
     valid=sum(r['试算ΔRH_%RH']!='' for r in data)
     blocked=sum('超出' in r['说明'] for r in data)
+    rejected=sum('残差拦截' in r['说明'] for r in data)
     missing=sum('缺失' in r['说明'] for r in data)
     source='模拟采集 · 模型输入' if w.sim else '实验回放 · 相对试算'
     title='光纤温湿度监测实验报告'
@@ -142,7 +143,7 @@ def generate(w,path):
     else:
         text(194,'当前谱 SHA-256    '+now['SHA256'],size=8)
         text(172,'参考谱 SHA-256    '+(data[w.ref]['SHA256'] if w.ref is not None else '未选参考'),size=8)
-    text(147,f'超跨度拒绝 {blocked} 帧    /    外部温度缺失 {missing} 帧    /    未启用解算或无参考时不计为解算成功。',size=9)
+    text(147,f'超跨度 {blocked} 帧    /    缺温 {missing} 帧    /    残差拦截 {rejected} 帧    /    当前标定适用性 {now["标定适用性"] or "模拟"}',size=9)
     text(125,'范围说明',size=11,color=TEAL)
     text(105,'统计覆盖整个载入批次。待复核按帧状态统计，不等于报警事件数。无独立参考时不评价整机准确度。',size=9)
     text(84,'模拟值来自正向模型。温差补偿中的温度为外部输入，四谷反演中的温度为相对变化量。',size=9)
@@ -166,8 +167,9 @@ def generate(w,path):
         text(277,'仅回放，未启用标定系数。')
     limits=w.journal.prefs
     text(152,f"当前阈值    |ΔRH| {limits['rh']} %RH     |ΔT| {limits['temp']} °C     RMS {limits['rms']} pm     （0 为关闭）")
-    text(121,'报告与 CSV 快照配合使用。计算依据由输入哈希、标定版本、参考帧及温差设置共同确定。',size=9)
-    text(98,'已知温差和四谷反演使用不同约束。逐帧记录为空时不以零代替。',size=9)
+    text(130,f"拦截上限    RMS {limits['gate_rms']} pm     单谷绝对残差 {limits['gate_peak']} pm     （0 为关闭）",size=9)
+    text(108,'报告与 CSV 快照配合使用。计算依据由输入哈希、标定版本、参考帧及温差设置共同确定。',size=9)
+    text(85,'已知温差和四谷反演使用不同约束。逐帧记录为空时不以零代替。',size=9)
     c.showPage()
     def number(v):
         return '—' if v=='' else f'{v:.3f}'

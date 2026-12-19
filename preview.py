@@ -20,7 +20,7 @@ def grab(name):
     pix=win.grab()
     pix.scaledToWidth(1440,Qt.SmoothTransformation).save(name+'.png')
 grab('monitor')
-for i in range(9):
+for i in range(10):
     win.nav.setCurrentRow(i)
     app.processEvents()
 win.nav.setCurrentRow(1)
@@ -70,6 +70,58 @@ pages=PdfReader(out/'replay.pdf').pages
 assert len(pages)==3 and '当前帧' in pages[0].extract_text()
 win.nav.setCurrentRow(0)
 grab('home')
+win.nav.setCurrentRow(9)
+assert len(win.catalog.keys)==259
+win.register.export(out/'catalog.csv')
+win.catalog.search.setText('厚sio2/湿度-上升')
+assert len(win.catalog.keys)==11
+grab('catalog')
+win.catalog.grid.setCurrentCell(1,0)
+win.catalog.open()
+assert win.files.currentRow()==1
+win.nav.setCurrentRow(0)
+key=win.temp_key()[1]
+record_key=(win.group.currentData(),*key)
+win.register.update([record_key+('测试样品','','','不适用','临时验收')])
+assert '不适用' in win.estimate(1)[1]
+win.register.update([record_key+('MI · 厚sio2','湿度-上升','','待核实','目录线索，未核实具体工况')])
+win.journal.save(gate_rms=500.)
+win.render()
+assert '残差拦截' in win.estimate(1)[1]
+assert win.snapshot()[2][15]=='' and win.snapshot()[2][17]>1700
+assert win.snapshot()[2][29].startswith('D')
+from comparison import evaluate
+assert evaluate(win,10)[0][-1][-1]=='残差拦截'
+win.resize(1280,720)
+grab('quality')
+assert win.size().width()==1280 and win.size().height()==720
+from evidence import current
+current(win,out/'batch.zip')
+generate(win,out/'blocked.pdf')
+assert '残差拦截 1 帧' in PdfReader(out/'blocked.pdf').pages[0].extract_text()
+win.journal.save(gate_rms=0.)
+win.resize(1920,1080)
+app.processEvents()
+assert win.width()==1920
+grab('wide')
+win.resize(1440,880)
+win.render()
+win.save(out/'replay.csv')
+demo=Demo(win)
+demo.setAttribute(Qt.WA_DontShowOnScreen)
+demo.resize(1280,720)
+demo.show()
+demo.timer.stop()
+demo.advance()
+demo.jump(1)
+demo.jump(1)
+demo.frame=15
+demo.draw()
+app.processEvents()
+assert demo.cards[-1][1].text()=='D3 失谷'
+demo.grab().scaledToWidth(1280,Qt.SmoothTransformation).save('demo.png')
+demo.reject()
+assert win.ref==2 and win.files.currentRow()==1 and not win.sim
 win.nav.setCurrentRow(8)
 grab('comparison')
 assert len(win.compare.rows)==7 and win.compare.rows[-1][-1]=='试算'

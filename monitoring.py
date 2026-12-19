@@ -11,14 +11,14 @@ from editors import line,action,table,fill,warning
 from records import dump,export_rows
 from spectra import DEFAULT_SIM
 
-DEFAULTS=dict(dark=False,root='',speed=1,dpi=300,rh=0.,temp=0.,rms=0.,sim=DEFAULT_SIM)
+DEFAULTS=dict(dark=False,root='',speed=1,dpi=300,rh=0.,temp=0.,rms=0.,gate_rms=0.,gate_peak=0.,sim=DEFAULT_SIM)
 
 
 def issues(state,reason,values,rms,prefs):
     out=[]
     if state not in ('仅回放','两法一致','模型设定'):
         out.append(state)
-    if '缺失' in reason or '超出' in reason:
+    if any(v in reason for v in ('缺失','超出','拦截','不适用')):
         out.append(reason)
     for v,key,unit in zip([*values,rms],('rh','temp','rms'),('|ΔRH| %RH','|ΔT| °C','RMS pm')):
         limit=prefs[key]
@@ -131,6 +131,12 @@ class Settings(QWidget):
         self.limits=[spin(0,0,10000,u) for u in [' %RH',' °C',' pm']]
         line(layout,'|ΔRH|',self.limits[0],'|ΔT|',self.limits[1],'残差 RMS',self.limits[2],None)
         layout.addWidget(QLabel('设为 0 关闭对应数值报警。阈值用于相对变化量，模拟与试算共用。失谷、定位异常和缺温仍会提示。'))
+        section('四谷解算拦截   /   适用于四谷反演和四谷温差补偿')
+        self.gates=[spin(0,0,100000,' pm') for _ in range(2)]
+        line(layout,'回代 RMS',self.gates[0],'最大单谷绝对残差',self.gates[1],None)
+        tip=QLabel('超过任一已启用的上限时保留诊断并隐藏试算值。0 表示关闭。请依据本批标定与噪声设定。')
+        tip.setWordWrap(True)
+        layout.addWidget(tip)
         section('本地存储')
         path=QLabel(str(w.store.path))
         path.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -151,6 +157,8 @@ class Settings(QWidget):
         self.speed.setCurrentIndex(p['speed'])
         self.root.setText(p['root'])
         self.dpi.setCurrentText(str(p['dpi']))
+        for f,key in zip(self.gates,['gate_rms','gate_peak']):
+            f.setValue(p[key])
         for f,key in zip(self.limits,['rh','temp','rms']):
             f.setValue(p[key])
         self.info.setText('默认目录在下次启动时读取。FIBER_DATA 环境变量优先。')
@@ -162,7 +170,7 @@ class Settings(QWidget):
         w=self.w
         dark=bool(self.theme.currentIndex())
         try:
-            w.journal.save(dark=dark,speed=self.speed.currentIndex(),root=root,dpi=int(self.dpi.currentText()),
+            w.journal.save(gate_rms=self.gates[0].value(),gate_peak=self.gates[1].value(),dark=dark,speed=self.speed.currentIndex(),root=root,dpi=int(self.dpi.currentText()),
                            **dict(zip(['rh','temp','rms'],[v.value() for v in self.limits])))
         except sqlite3.Error as e:
             return warning(self,e)
