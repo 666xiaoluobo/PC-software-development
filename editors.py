@@ -167,7 +167,7 @@ class Calibration(QWidget):
         self.versions.blockSignals(False)
         self.select()
         if w.profile.currentIndex()==0 or (w.tracks and not w.tracks.mapping):
-            self.feedback.setText('请选择定位模板或先完成四谷映射。')
+            self.feedback.setText('请选择温差补偿模板。')
         for widget in [self.grid,self.name,self.versions,*self.findChildren(QPushButton)]:
             if not isinstance(widget,QPushButton) or widget.text()!='返回主页':
                 widget.setEnabled(w.profile.currentIndex()!=0 and not (w.tracks and not w.tracks.mapping))
@@ -276,7 +276,7 @@ class History(QWidget):
         line(layout,self.query,self.filter,action('载入复算',self.restore),action('导出整批快照',self.export))
         split=QSplitter(Qt.Vertical)
         layout.addWidget(split)
-        self.list=table(['记录','保存时间','批次','解算方法 / 版本'])
+        self.list=table(['记录','保存时间','批次','分析 / 版本'])
         self.list.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeToContents)
         self.list.currentCellChanged.connect(self.detail)
         split.addWidget(self.list)
@@ -311,10 +311,20 @@ class History(QWidget):
         self.snapshot=None
         if i<0:
             fill(self.frames,[])
-            self.info.setText('没有匹配记录。可在监测页点击「存档」保存当前整批。')
+            self.info.setText('没有匹配记录。可在分析页点击「存档」保存当前整批。')
             return
         data=self.w.store.get(int(self.list.item(i,0).text()))
         self.snapshot=data
+        if '分析设置_json' in data[0]:
+            self.filter.setEnabled(False)
+            self.frames.setHorizontalHeaderLabels(['文件','状态','通道','变量值','特征数','来源','类型'])
+            rows=[dict(zip(data[0],row)) for row in data[1:]]
+            fill(self.frames,[[r[k] for k in ['编号','状态','通道','数值','特征数','读数来源','方法']] for r in rows])
+            r=rows[0]
+            self.info.setText(f"V{r['版本']} · {r['物理量']} {r['单位']} · {r['信号单位']} · {len(rows)} 帧")
+            return
+        self.filter.setEnabled(True)
+        self.frames.setHorizontalHeaderLabels(['文件','定位','温度 °C','ΔT °C','ΔRH %RH','RMS pm','说明'])
         rows=[]
         for raw in data[1:]:
             r=dict(zip(data[0],raw))

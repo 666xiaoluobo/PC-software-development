@@ -95,7 +95,7 @@ def test_lightweight_empty(tmp_path,monkeypatch):
     try:
         assert not w.seq and w.stack.currentWidget()==w.empty
         assert [w.nav.item(i).text().strip() for i in range(w.nav.count())]==[
-            '监测主页','历史记录','设备管理','系统设置']
+            '光谱分析','历史记录','设备管理','系统设置']
         for i in (1,2,3,0):
             w.nav.setCurrentRow(i)
         for b in w.findChildren(QPushButton):

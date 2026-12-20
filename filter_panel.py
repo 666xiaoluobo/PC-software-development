@@ -59,6 +59,9 @@ class FilterPanel(QWidget):
             spin.setKeyboardTracking(False)
             line.addWidget(spin)
             self.bounds.append(spin)
+        self.measure=QCheckBox('用处理谱读数')
+        self.measure.setChecked(tracks.use_filtered)
+        line.addWidget(self.measure)
         line.addStretch()
         self.note=QLabel()
         layout.addWidget(self.note)
@@ -78,6 +81,7 @@ class FilterPanel(QWidget):
         self.method.setCurrentIndex(1)
         self.points.setValue(11)
         self.bins.setValue(60)
+        self.measure.setChecked(False)
         self.enabled.setChecked(False)
         for spin,val in zip(self.bounds,self.limits):
             spin.setValue(val)
@@ -121,6 +125,6 @@ class FilterPanel(QWidget):
                 raise ValueError('窗口须为奇数')
             y=filtered(r.x,r.traces[0],self.points.value(),self.config())
             self.curve.setData(r.x,y)
-            self.note.setText('灰蓝为 C 原谱，橙色为处理结果。勾选限定波段后拖动边界，应用至整批。')
+            self.note.setText('灰蓝为原谱，橙色为处理结果。勾选限定波段后拖动边界，应用至整批。')
         except ValueError as exc:
             self.note.setText(str(exc))

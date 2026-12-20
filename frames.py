@@ -81,7 +81,7 @@ def choose(w):
         item.setCheckState(Qt.Unchecked)
     note=QLabel()
     layout.addWidget(note)
-    layout.addWidget(QLabel('按所选帧重新跟踪，请复核谷号、映射和参考帧。'))
+    layout.addWidget(QLabel('按所选帧重新跟踪，请复核特征编号和参考帧。'))
     def checked():
         return [i for i in range(len(batch)) if listing.item(i).checkState()==Qt.Checked]
     def update(*_):

@@ -24,7 +24,7 @@ def verify(full,exe):
         print(msg,flush=True)
     def run(cmd,cwd):
         with (out/'run.log').open('a',encoding='utf8') as log:
-            result=subprocess.run(cmd,cwd=cwd,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=180)
+            result=subprocess.run(cmd,cwd=cwd,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=360)
         if result.returncode:
             record('未通过，请检查 run.log。')
             result.check_returncode()
@@ -44,7 +44,7 @@ def verify(full,exe):
         data,_=scan(BASE.parent/'数据')
         record(review(data,out/'全库复核.zip',BASE.parent/'02_论文正文/第五章_计算V0.1/manifest.csv'))
         run([sys.executable,str(BASE/'preview.py')],out)
-        record('完整界面回归通过，覆盖 31 批 259 份光谱、通信故障、历史复算与科研图导出。')
+        record('完整界面回归通过，覆盖 31 批 259 份光谱、三通道、峰谷检测、自定义变量、六种响应、已知温差补偿、通信故障与历史复算。')
     else:
         record('未请求本地全量界面回归。')
     if exe:

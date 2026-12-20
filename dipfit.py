@@ -96,3 +96,32 @@ def fit_tracks(tracks,known,axis,metric=0):
         fit.dip=k
         results.append(fit)
     return sorted(results,key=lambda f:-abs(f.slope))
+
+
+def response_tracks(tracks,values,metric):
+    """Independent linear fits. Missing features never become zeros."""
+    results=[]
+    for key in range(tracks.count):
+        samples=[]
+        for src,frame in zip(tracks.sources,tracks.frames):
+            d=frame.get(key)
+            if not d or d.status!='两法一致' or src.path.name not in values:
+                continue
+            if metric>=4 and d.manual:
+                continue
+            y=(d.nm,d.nm,d.db,d.db,d.width,d.prominence)[metric]
+            samples.append((values[src.path.name],y))
+        if len({x for x,_ in samples})<3:
+            continue
+        x,y=np.array(samples,dtype=float).T
+        if metric in (0,3):
+            y=(y-y.mean())*(1000 if metric==0 else 1)
+        dx=x-x.mean()
+        dy=y-y.mean()
+        slope=(dx@dy)/(dx@dx)
+        error=dy-slope*dx
+        total=dy@dy
+        results.append(Fit(key,x,y,slope,y.mean()-slope*x.mean(),
+                           float(1-(error@error)/total) if total>1e-16 else None,
+                           np.sqrt(np.mean(error**2))))
+    return sorted(results,key=lambda f:-abs(f.slope))

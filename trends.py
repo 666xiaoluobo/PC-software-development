@@ -1,50 +1,41 @@
-from dipfit import fit_tracks
-"""Explicit metric selection and synchronized dip overlays."""
+from html import escape
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtWidgets import (QComboBox,QPushButton,QMenu,QDialog,QVBoxLayout,
-    QFileDialog,QLabel,QMessageBox,QSizePolicy)
+from PySide6.QtWidgets import QComboBox,QPushButton,QMenu,QFileDialog,QLabel,QMessageBox,QSizePolicy
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QActionGroup
-from analysis_core import COEFF
-from dipfit import HEAD,conditions,fit_batch,rank
-from editors import action,table,fill,line,warning
+from dipfit import response_tracks
+from editors import action,warning
 from figures import COLORS
-from records import parse_table,export_rows
+from records import export_rows
+import variables
 
-METRICS=['选择分析指标','波长变化','特征波长','谷底强度','全谱最低值','温湿度变化','残差 RMS','湿度拟合','温度拟合']
+METRICS=['选择分析指标','波长变化','特征波长','特征强度','全谱极值','强度变化','半高宽','线性拟合','显著度','补偿湿度变化']
+RESPONSES=['波长变化','特征波长','特征强度','强度变化','半高宽','显著度']
 
 
 class Trends:
     def __init__(self,w,heading):
         self.w=w
-        self.inputs={}
         self.metric=QComboBox()
         self.metric.addItems(METRICS)
         self.metric.setToolTip('手动选择趋势指标，拟合使用整批，其余显示至当前帧')
         heading.addWidget(self.metric)
-        self.choose=QPushButton('多谷')
-        self.choose.setToolTip('勾选显示的 Dip，点击右侧彩色谷号查看排序依据与拟合参数')
+        self.choose=QPushButton('特征')
+        self.choose.setToolTip('勾选要显示的特征，点击图例查看详情')
         self.menu=QMenu(self.choose)
         self.choose.setMenu(self.menu)
         heading.addWidget(self.choose)
         self.checks=[]
         self.divider=self.menu.addSeparator()
-        self.menu.addAction('全部谷位',self.all_dips)
+        self.menu.addAction('全部特征',self.all_dips)
         self.menu.addAction('清空勾选',self.clear_dips)
         self.menu.addSeparator()
-        self.order=QActionGroup(self.menu)
-        for label in ('按湿度灵敏度排序','按温度灵敏度排序'):
-            item=self.menu.addAction(label)
-            item.setCheckable(True)
-            self.order.addAction(item)
-        self.order.actions()[0].setChecked(True)
-        self.order.triggered.connect(lambda *_:w.render())
         self.response=QPushButton('Δλ')
         response_menu=QMenu(self.response)
         self.response.setMenu(response_menu)
         self.yaxis=QActionGroup(response_menu)
-        for label in ('波长变化 Δλ (pm)','谐振波长 λ (nm)','谷底强度 C (dB)'):
+        for label in RESPONSES:
             item=response_menu.addAction(label)
             item.setCheckable(True)
             self.yaxis.addAction(item)
@@ -57,8 +48,8 @@ class Trends:
         response_menu.addAction('导出拟合参数 CSV',self.export_fits)
         self.response.setToolTip('选择拟合量、切换残差或导出拟合参数')
         heading.addWidget(self.response)
-        self.edit=action('工况',self.edit_inputs)
-        heading.addWidget(self.edit)
+        self.edit=action('实验变量',lambda:variables.edit(w))
+        w.methods.insertWidget(2,self.edit)
         self.info=QLabel()
         self.info.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         self.info.setAlignment(Qt.AlignCenter)
@@ -104,43 +95,6 @@ class Trends:
     def details(self):
         QMessageBox.information(self.w,self.title,self.info.toolTip())
 
-    def edit_inputs(self):
-        w=self.w
-        key=w.temp_key()
-        names=[r[0] for r in w.seq]
-        dlg=QDialog(w)
-        dlg.setWindowTitle('拟合工况 · 当前批次')
-        dlg.resize(630,min(520,w.height()-45))
-        layout=QVBoxLayout(dlg)
-        layout.addWidget(QLabel('填写独立记录的实际 RH (%) 和温度 (°C)，恒定量也请填写。未知帧留空。'))
-        layout.addWidget(QLabel('仅本次会话有效。导出 CSV 可保存工况，应用不修改标定或温度补偿表。'))
-        grid=table(HEAD)
-        layout.addWidget(grid)
-        def populate(values):
-            fill(grid,[(name,*values.get(name,('',''))) for name in names],(1,2))
-        populate(self.inputs.get(key,{}))
-        def rows():
-            return [[grid.item(i,j).text() for j in range(3)] for i in range(len(names))]
-        def run(mode):
-            try:
-                if mode=='导入':
-                    path,_=QFileDialog.getOpenFileName(dlg,'按文件名导入并替换表格','','CSV (*.csv)')
-                    if path:
-                        populate(conditions(parse_table(path,HEAD),names))
-                elif mode=='导出':
-                    path,_=QFileDialog.getSaveFileName(dlg,'另存新工况表','拟合工况.csv','CSV (*.csv)')
-                    if path:
-                        export_rows(path,[HEAD,*rows()])
-                else:
-                    self.inputs[key]=conditions(rows(),names)
-                    dlg.accept()
-            except (ValueError,OSError) as exc:
-                warning(dlg,exc)
-        line(layout,action('导入 CSV',lambda:run('导入')),action('导出 CSV',lambda:run('导出')),
-             None,action('取消',dlg.reject),action('应用',lambda:run('应用'),True))
-        if dlg.exec():
-            w.render()
-
     def export_fits(self):
         if not self.fit_rows:
             return warning(self.w,ValueError('没有可导出的拟合结果'))
@@ -157,19 +111,21 @@ class Trends:
         p.clear()
         self.lines=[]
         mode=self.metric.currentIndex()
-        fit=mode in (7,8)
+        fit=mode==7
         self.fit_rows=[]
         self.response.setVisible(fit)
         metric=self.yaxis.actions().index(self.yaxis.checkedAction())
-        unit_y=['pm','nm','dB'][metric]
-        symbol=['Δλ','λ','C'][metric]
+        u=w.signal_unit()
+        delta_unit='dB' if u=='dBm' else u
+        units=['pm','nm',u,delta_unit,'nm',delta_unit]
+        symbols=['Δλ','λ','I','ΔI','宽度','显著度']
+        unit_y=units[metric]
+        symbol=symbols[metric]
         residual=self.errors.isChecked()
         self.response.setText(symbol+('差' if residual else ''))
-        for item in self.order.actions():
-            item.setVisible(not fit)
-        self.choose.setVisible(mode in (1,2,3,7,8))
-        self.edit.setVisible(fit)
-        self.title='实验 · '+self.metric.currentText()
+        self.choose.setVisible(mode not in (0,4,9))
+        self.edit.setVisible(w.tracks is not None)
+        self.title=w.signal_name()+' · '+(w.polarity.currentText()+' · ' if w.tracks else '')+self.metric.currentText()
         self.info.setText('')
         self.info.setToolTip('')
         self.info.setEnabled(False)
@@ -210,51 +166,43 @@ class Trends:
                    symbol='o',symbolSize=5,symbolBrush=colors[k],connect='finite')
             item.setZValue(2 if focused else 1)
             self.lines.append((label,ids,y,ink(k),True))
-        if mode in (1,2,3,7,8):
+        if mode in (1,2,3,5,6,7,8):
             n=w.tracks.count if w.tracks else max(len(r[3]) for r in seq)
             for k,item in enumerate(self.checks):
                 item.setEnabled(k<n)
             if not n:
-                return message('已选仅看原谱 · 可切换全谱寻谷' if not w.profile.currentIndex() else '整批未检出 · 请检查波段及参数')
+                return message('已选仅看原谱 · 可切换通用分析' if not w.profile.currentIndex() else '整批未检出 · 请检查波段及参数')
             dips=[k for k in selected if k<n]
             if not dips:
-                return message('请勾选可用的谷位')
+                return message('请勾选可用的特征')
             if fit:
-                axis=mode-7
-                unit=['%RH','°C'][axis]
-                p.setLabel('bottom',['湿度 (%RH)','温度 (°C)'][axis])
-                p.setLabel('left',('残差' if residual else '校正 '+symbol)+f' ({unit_y})')
-                known=self.inputs.get(w.temp_key(),{})
+                if not w.tracks:
+                    return message('请选择通用分析进行拟合')
+                label,unit,known=w.variable()
+                p.setLabel('bottom',escape(label+' ('+unit+')') if label else '实验变量')
+                p.setLabel('left',('残差' if residual else symbol)+f' ({unit_y})')
                 if not known:
-                    return message('点击“工况”填写独立温湿度记录')
-                try:
-                    if w.tracks:
-                        results=fit_tracks(w.tracks,known,axis,metric)
-                    else:
-                        samples=seq
-                        if metric==2:
-                            samples=[(*r[:3],[w.inspector.marker(j,k,v) for k,v in enumerate(r[3])],*r[4:])
-                                     for j,r in enumerate(seq)]
-                        results=fit_batch(samples,known,axis,False,metric)
-                except ValueError as exc:
-                    return message(str(exc))
+                    return message('点击“实验变量”填写物理量名称、单位和数值')
+                results=response_tracks(w.tracks,known,metric)
                 results=[f for f in results if f.dip in dips]
                 if not results:
-                    return message('所选轨迹缺少独立工况或一致定位帧')
+                    return message('每条特征至少需要 3 个不同变量值及一致定位')
                 best=results[0]
-                digits=5 if metric==1 else 2 if metric==0 else 4
+                digits=6
                 first_r2='—' if best.r2 is None else f'{best.r2:.4f}'
-                self.title+=f' · {prefix}{best.dip+1}   {symbol} = {best.slope:+.{digits}f} x {best.intercept:+.9g}    R² {first_r2}    RMSE {best.rms:.3g} {unit_y}'
+                self.title+=f' · {label} · {prefix}{best.dip+1}   {symbol} = {best.slope:+.{digits}g} x {best.intercept:+.9g}    R² {first_r2}    RMSE {best.rms:.3g} {unit_y}'
                 if residual:
                     self.title+=' · 残差'
                 details=[f'斜率单位 {unit_y}/{unit}，按绝对值排序，截距与 RMSE 单位 {unit_y}。',
-                         ('波移以均值为零。' if not metric else '')+'另一变量按均值校正，R² 按校正散点计算。']
+                         ('变化量以有效样本均值为零。' if metric in (0,3) else '')+'请比较相同样本范围的斜率。']
+                if any(not np.array_equal(f.x,best.x) for f in results):
+                    details.insert(0,'各轨迹有效工况不同，斜率排序仅供查看。')
                 self.fit_rows=[['来源','自变量','响应量','轨迹','样本数','斜率','斜率单位','截距','R²','RMSE','响应单位']]
                 for f in results:
                     k=f.dip
                     r2='—' if f.r2 is None else f'{f.r2:.5f}'
                     details.append(f'{prefix}{k+1}   N={len(f.x)}   y={f.slope:+.6g} x {f.intercept:+.9g}   R²={r2}   RMSE={f.rms:.4g}')
-                    self.fit_rows.append([w.scope(),unit,symbol,f'{prefix}{k+1}',len(f.x),f.slope,
+                    self.fit_rows.append([w.scope(),label+' ('+unit+')',symbol,f'{prefix}{k+1}',len(f.x),f.slope,
                                           unit_y+'/'+unit,f.intercept,f.r2,f.rms,unit_y])
                     x=np.array([min(f.x),max(f.x)])
                     y=f.slope*x+f.intercept
@@ -262,7 +210,10 @@ class Trends:
                     if residual:
                         scatter=f.y-(f.slope*f.x+f.intercept)
                         y=np.zeros_like(x)
-                    self.lines.append((f'{prefix}{k+1} {f.slope:+.{digits}f}',x,y,ink(k),{'samples':(f.x,scatter)}))
+                    key=f'{prefix}{k+1}'
+                    if len(results)<=4:
+                        key+=f' {f.slope:+.{digits}g}'
+                    self.lines.append((key,x,y,ink(k),{'samples':(f.x,scatter)}))
                 for f,(_,x,y,_,dots) in reversed(list(zip(results,self.lines))):
                     color=colors[f.dip]
                     p.plot(*dots['samples'],pen=None,symbol='o',symbolSize=6,symbolBrush=color,symbolPen=None)
@@ -271,96 +222,43 @@ class Trends:
                 if w.width()<1100:
                     summary=f'{prefix}{best.dip+1} 详情'
                 else:
-                    summary=legend(keys[:3])+f' &nbsp; {best.slope:+.{digits}f} {unit_y}/{unit}'
+                    summary=legend(keys[:3])+f' &nbsp; {best.slope:+.{digits}g} {unit_y}/{escape(unit)}'
                 info(summary,'\n'.join(details))
                 p.autoRange(padding=.1)
                 return
-            if w.tracks:
-                axis=int(self.order.actions()[1].isChecked())
-                known=self.inputs.get(w.temp_key(),{})
-                fitted=fit_tracks(w.tracks,known,axis) if known else []
-                slopes={f.dip:f.slope for f in fitted}
-                dips.sort(key=lambda k:-abs(slopes[k]) if k in slopes else 1)
-                unit=['%RH','°C'][axis]
-                details=['按独立工况拟合灵敏度排序，未拟合轨迹按编号排列。']
-                p.setLabel('left',['','Δλ (nm)','λ (nm)','C (dB)'][mode])
-                for k in dips:
-                    fs=w.tracks.frames
-                    base=w.ref if w.ref is not None else next(j for j,f in enumerate(fs) if k in f)
-                    def point(f):
-                        if k not in f or (mode==1 and k not in fs[base]):
+            response={1:0,2:1,3:2,5:3,6:4,8:5}[mode]
+            p.setLabel('left',symbols[response]+' ('+('nm' if mode==1 else units[response])+')')
+            displayed=[]
+            for k in dips:
+                def value(j):
+                    if w.tracks:
+                        d=w.tracks.frames[j].get(k)
+                        if d is None or (response>=4 and d.manual):
                             return np.nan
-                        if mode==3:
-                            return f[k].db
-                        return f[k].nm-(fs[base][k].nm if mode==1 else 0)
-                    series(k,f'P{k+1}',[point(f) for f in fs[:i+1]],k==dips[0] and k in slopes)
-                    detail=f'P{k+1}  '+(f'{slopes[k]:+.2f} pm/{unit}' if k in slopes else '未拟合')
-                    if mode==1:
-                        detail+='   参考 '+seq[base][0]+(' 缺谷' if k not in fs[base] else '')
-                    details.append(detail)
-                if not self.lines:
-                    return message('当前范围或参考帧缺少所选谷位')
-                info(legend(dips[:4])+(f' +{len(dips)-4}' if len(dips)>4 else ''),'\n'.join(details))
-                p.setXRange(1,max(2,w.indices[-1]+1),padding=.02)
-                p.enableAutoRange('y')
-                return
-            coeff=w.k if w.k is not None else COEFF[4:] if n==1 else COEFF[:4]
-            axis=int(self.order.actions()[1].isChecked())
-            source=w.cal_label()
-            known=self.inputs.get(w.temp_key(),{})
-            if known:
-                try:
-                    fitted=fit_batch(seq,known,axis)
-                except ValueError:
-                    pass
-                else:
-                    coeff=coeff.copy()
-                    for f in fitted:
-                        coeff[f.dip,axis]=f.slope
-                    source='独立工况拟合'
-            dips=rank(dips,coeff,axis)
-            base=w.ref if w.ref is not None else next(j for j,r in enumerate(seq) if len(r[3]))
-            p.setLabel('left',['','Δλ (nm)','λ (nm)','C (dB)'][mode])
-            def value(j,r,k):
-                if k>=len(r[3]):
-                    return np.nan
-                z=r[3][k]
-                if mode==3:
-                    return w.inspector.marker(j,k,z)
-                return z-seq[base][3][k] if mode==1 else z
-            for k in dips:
-                series(k,f'{prefix}{k+1}',[value(j,r,k) for j,r in enumerate(rows)],k==dips[0])
-            unit=['%RH','°C'][axis]
-            details=[source+' · 按'+['湿度','温度'][axis]+'灵敏度绝对值排序']
-            if mode==1:
-                details.append('参考帧 '+seq[base][0])
-                self.title+=' · 参考 '+seq[base][0]
-            for k in dips:
-                label=f'{prefix}{k+1}'
-                label+=f'  {coeff[k,axis]:+.2f} pm/{unit}'
-                details.append(label)
-            info(legend(dips),'\n'.join(details))
+                        return (d.nm,d.nm,d.db,d.db,d.width,d.prominence)[response]
+                    if k>=len(seq[j][3]) or response>=4:
+                        return np.nan
+                    v=seq[j][3][k]
+                    return v if response<2 else w.inspector.marker(j,k,v)
+                y=np.array([value(j) for j in range(i+1)])
+                if mode in (1,5) and np.isfinite(y).any():
+                    y-=value(w.ref) if w.ref is not None else y[np.isfinite(y)][0]
+                if np.isfinite(y).any():
+                    series(k,f'{prefix}{k+1}',y)
+                    displayed.append(k)
+            if not displayed:
+                return message('当前范围没有可用特征，请核对参考帧或参数')
+            info(legend(displayed[:4]),' · '.join(f'{prefix}{k+1}' for k in displayed))
         elif mode==4:
-            p.setLabel('left','C (dB)')
-            series(0,'全谱最低值',[np.min(r[2][0]) for r in rows])
+            peak=w.tracks and w.tracks.peak
+            p.setLabel('left',('最大值' if peak else '最小值')+f' ({u})')
+            series(0,'全谱最大值' if peak else '全谱最小值',
+                   [(np.max if peak else np.min)(row[2][0]) for row in rows])
         else:
-            if (w.ref is None or not w.algorithm.currentIndex()):
-                return message('请设置参考帧并选择解算方法')
-            vals=[]
-            for j,row in enumerate(rows):
-                diag=[]
-                result=w.estimate(j,diag)[0]
-                vals.append((diag[0].rms if diag else np.nan,) if mode==6 else
-                                (result.rh,result.temp) if result else (np.nan,np.nan))
-            if mode==6:
-                p.setLabel('left','RMS (pm)')
-                series(0,'回代 RMS',[r[0] for r in vals])
-            else:
-                p.setLabel('left','变化量')
-                for k,label in enumerate(['ΔRH (%RH)','ΔT (°C)']):
-                    series(k,label,[r[k] for r in vals])
-                info('ΔRH / ΔT','蓝色 ΔRH (%RH) · 橙色 ΔT (°C)')
-        if not self.lines:
-            return message('截至当前帧无可用读数')
+            p.setLabel('left','ΔRH (%RH)')
+            values=[w.estimate(j)[0] for j in range(i+1)]
+            series(0,'补偿湿度变化',[v.rh if v else np.nan for v in values])
+            if not self.lines:
+                return message('请选择温差补偿并设置参考帧')
         p.setXRange(1,max(2,w.indices[-1]+1),padding=.02)
         p.enableAutoRange('y')

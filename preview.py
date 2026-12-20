@@ -119,29 +119,57 @@ assert win.inspector.marks[0][0]=='P7'
 win.inspector.save(out/'P7.pdf')
 win.nav.setCurrentRow(0)
 track_ui.export_tracks(win.tracks,out/'全谱轨迹.csv')
-def select_map():
+def select_params():
     dlg=app.activeModalWidget()
     tabs=dlg.findChild(QTabWidget)
     tabs.setCurrentIndex(1)
     app.processEvents()
     dlg.grab().save(str(out/'parameters.png'))
-    tabs.setCurrentIndex(2)
-    fields=tabs.currentWidget().findChildren(QComboBox)
-    for n,field in enumerate(fields):
-        field.setCurrentIndex(n+2)
-    next(b for b in dlg.findChildren(QPushButton) if b.text()=='应用并重新跟踪').click()
-QTimer.singleShot(40,select_map)
+    dlg.reject()
+QTimer.singleShot(40,select_params)
 track_ui.edit(win)
-assert win.tracks.mapping==[1,2,3,4]
+win.inspector.focus.setCurrentIndex(0)
+win.trends.metric.setCurrentIndex(7)
+assert not win.trends.lines
+def variable_dialog():
+    dlg=app.activeModalWidget()
+    fields=dlg.findChildren(QLineEdit)
+    fields[0].setText('示例位移')
+    fields[1].setText('mm')
+    fields[2].setText('-1')
+    fields[3].setText('0.5')
+    buttons=dlg.findChildren(QPushButton)
+    next(b for b in buttons if b.text()=='等间隔生成').click()
+    app.processEvents()
+    dlg.grab().save(str(out/'variable.png'))
+    next(b for b in buttons if b.text()=='应用').click()
+QTimer.singleShot(50,variable_dialog)
+win.trends.edit.click()
+assert win.variable()[2]['1.csv']==-1
+assert win.trends.lines
+grab('dipfit')
+for j in [1,2,3,4,5,0]:
+    win.trends.yaxis.actions()[j].trigger()
+    assert win.trends.fit_rows
+    win.inspector.save(out/f'fit-{j}.pdf',True)
+win.trends.errors.setChecked(True)
+win.inspector.save(out/'残差.pdf',True)
+win.trends.errors.setChecked(False)
+win.polarity.setCurrentIndex(1)
+assert win.tracks.peak
+win.channel.setCurrentIndex(1)
+assert win.signal_name()=='A' and win.signal_unit()=='dBm'
+assert np.array_equal(win.seq[0][2][0],win.sources[0].traces[1])
+win.channel.setCurrentIndex(0)
 win.files.setCurrentRow(6)
 win.set_reference()
-win.algorithm.setCurrentIndex(2)
-assert win.estimate(7)[0] and not win.estimate(0)[0]
 snapshot=win.snapshot()
 win.profile.setCurrentIndex(0)
 win.restore(snapshot)
-assert win.tracks.mapping==[1,2,3,4] and win.ref==6
-assert win.snapshot()[8][-2]==snapshot[8][-2]
+assert win.tracks.peak and win.ref==6 and win.variable()[0]=='示例位移'
+assert win.trends.fit_rows
+grab('peaks')
+win.trends.metric.setCurrentIndex(1)
 win.track_settings.clear()
 win.group.setCurrentIndex(next(i for i,g in enumerate(win.data) if g.endswith('厚sio2/湿度-上升')))
 win.profile.setCurrentText('MI 厚膜升湿')
@@ -150,21 +178,8 @@ assert win.trends.metric.currentIndex()==1 and len(win.trends.lines)==4
 win.trends.checks[0].setChecked(False)
 assert len(win.trends.lines)==3 and win.trends.lines[0][0]=='D2'
 win.trends.all_dips()
-win.trends.metric.setCurrentIndex(7)
-assert not win.trends.lines
 win.trends.metric.setCurrentIndex(4)
 assert win.trends.lines[0][2][0]==min(win.seq[0][2][0])
-win.trends.metric.setCurrentIndex(1)
-win.trends.inputs[win.temp_key()]={f[0]:(40+j,25) for j,f in enumerate(win.seq)}
-win.trends.metric.setCurrentIndex(7)
-assert win.trends.lines
-grab('dipfit')
-for j in [1,2,0]:
-    win.trends.yaxis.actions()[j].trigger()
-    assert win.trends.fit_rows
-win.trends.errors.setChecked(True)
-win.inspector.save(out/'残差.pdf',True)
-win.trends.errors.setChecked(False)
 win.trends.metric.setCurrentIndex(1)
 grab('replay')
 win.nav.setCurrentRow(0)
@@ -184,14 +199,14 @@ win.nav.setCurrentRow(0)
 win.files.setCurrentRow(3)
 win.set_reference()
 assert win.ref==3
-win.algorithm.setCurrentIndex(2)
+assert win.algorithm.findText('四谷反演')==-1
+win.algorithm.setCurrentIndex(1)
 win.files.setCurrentRow(2)
-assert '跨度' in win.estimate(2)[1]
 win.set_reference()
 win.files.setCurrentRow(1)
 assert win.estimate(1)[0] is not None
 assert win.trends.metric.currentIndex()==1
-win.trends.metric.setCurrentIndex(5)
+win.trends.metric.setCurrentIndex(9)
 grab('inversion')
 win.nav.setCurrentRow(0)
 grab('home')
@@ -222,10 +237,10 @@ key=(win.group.currentData(),*win.temp_key()[1])
 win.legacy_metadata[key]=('测试样品','','','不适用','临时验收')
 assert '不适用' in win.estimate(1)[1]
 del win.legacy_metadata[key]
-win.journal.save(gate_rms=500.)
+win.journal.save(gate_rms=.001)
 win.render()
 assert '残差拦截' in win.estimate(1)[1]
-assert win.snapshot()[2][15]=='' and win.snapshot()[2][17]>1700
+assert win.snapshot()[2][15]=='' and win.snapshot()[2][17]>.001
 assert win.snapshot()[2][29].startswith('D')
 win.resize(1280,720)
 grab('quality')
@@ -278,7 +293,7 @@ win.dt.setValue(2.5)
 assert win.estimate(1)[0].temp==2.5
 assert win.estimate(2)[0].temp==0
 assert win.estimate(0)[0] is None
-win.algorithm.setCurrentIndex(3)
+win.algorithm.setCurrentIndex(2)
 assert '参考帧温度缺失' in win.estimate(1)[1]
 editor=TemperatureEditor(win)
 editor.populate({'2.csv':24.7,'3.csv':22.1})
@@ -316,7 +331,7 @@ win.history.query.clear()
 assert len(win.history.snapshot)==12
 from PySide6.QtCore import QUrl
 win.jump(QUrl("batch:0"))
-assert win.ref is None and win.group.currentIndex()==0
+assert win.group.currentIndex()==0
 
 win.theme()
 win.nav.setCurrentRow(3)

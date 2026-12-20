@@ -17,7 +17,7 @@ def launch_screen(app,version):
     p.drawText(122,49,'FIBER MONITOR     /     V'+version)
     p.setPen(QColor('#ffffff'))
     p.setFont(QFont('Microsoft YaHei UI',17,QFont.Bold))
-    p.drawText(120,84,'光纤温湿度监测系统')
+    p.drawText(120,84,'光谱传感采集与分析系统')
     p.setFont(QFont('Microsoft YaHei UI',10))
     p.drawText(122,115,'离线工作区   ·   正在加载本地光谱')
     p.end()

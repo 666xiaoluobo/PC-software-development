@@ -4,7 +4,7 @@ import numpy as np
 from analysis_core import locate
 from preprocessing import filtered,validate,DEFAULT,description
 
-AUTO='全谱寻谷'
+AUTO='通用分析'
 DEFAULTS=dict(smooth=11,prominence=2.,spacing=15.,span=27.,width=0.6,jump=12.,gap=2)
 
 
@@ -29,7 +29,7 @@ def options(values):
     return cfg
 
 
-def detect(source,cfg,picks=(),smooth=None,band=None):
+def detect(source,cfg,picks=(),smooth=None,band=None,peak=False,use_filtered=False):
     if source.error:
         return []
     x=source.x
@@ -38,6 +38,10 @@ def detect(source,cfg,picks=(),smooth=None,band=None):
         return []
     if smooth is None:
         smooth=filtered(x,y,cfg['smooth'],DEFAULT)
+    if use_filtered:
+        y=smooth
+    if peak:
+        y,smooth=-y,-smooth
     lo,hi=band or (x[0],x[-1])
     minima=np.flatnonzero((smooth[1:-1]<smooth[:-2])&(smooth[1:-1]<=smooth[2:]))+1
     candidates=[]
@@ -90,7 +94,7 @@ def detect(source,cfg,picks=(),smooth=None,band=None):
             quality='粗定位 · '+dict(edge='边界',short='点数不足',curvature='曲率',vertex='顶点越界').get(state,state)
         if not lo-1e-9<=v<=hi+1e-9:
             continue
-        result.append(Dip(v,power,prom,width,int(idx),float(half),quality,manual))
+        result.append(Dip(v,-power if peak else power,prom,width,int(idx),float(half),quality,manual))
     return result
 
 
@@ -124,6 +128,8 @@ class Tracks:
     def __init__(self,sources,settings=None):
         self.sources=sources
         settings=settings or {}
+        self.peak=bool(settings.get('peak',False))
+        self.use_filtered=bool(settings.get('use_filtered',False))
         self.cfg=options(settings.get('cfg',{}))
         self.process=validate(settings.get('process'),self.cfg['smooth'])
         self.label=description(self.process,self.cfg['smooth'])
@@ -134,9 +140,12 @@ class Tracks:
         self.count=0
         last={}
         for j,source in enumerate(sources):
-            curve=None if source.error else filtered(source.x,source.traces[0],self.cfg['smooth'],self.process)
+            try:
+                curve=None if source.error else filtered(source.x,source.traces[0],self.cfg['smooth'],self.process)
+            except ValueError:
+                curve=None
             self.filtered.append(curve)
-            dots=detect(source,self.cfg,self.picks.get(str(j),[]),curve,self.process['band'])
+            dots=detect(source,self.cfg,self.picks.get(str(j),[]),curve,self.process['band'],self.peak,self.use_filtered) if curve is not None else []
             active={k:v for k,(t,v) in last.items() if j-t<=self.cfg['gap']+1}
             matches=assign(active,dots,self.cfg['jump'])
             frame={}
@@ -156,6 +165,10 @@ class Tracks:
 
     def settings(self):
         settings=dict(cfg=self.cfg,mapping=self.mapping,picks=self.picks)
+        if self.peak:
+            settings['peak']=True
+        if self.use_filtered:
+            settings['use_filtered']=True
         if self.process!=DEFAULT:
             settings['process']=self.process
         return settings
@@ -163,7 +176,7 @@ class Tracks:
     def mapped(self,frame):
         empty=np.array([])
         if not self.mapping:
-            return empty,'全谱跟踪' if frame else '未检出候选谷'
+            return empty,'全谱跟踪' if frame else ('未检出候选峰' if self.peak else '未检出候选谷')
         if any(k not in frame for k in self.mapping):
             return empty,'映射缺谷'
         peaks=[frame[k] for k in self.mapping]
@@ -175,8 +188,8 @@ class Tracks:
         return values,'两法一致'
 
     def sequence(self):
-        return [(s.path.name,s.x,s.traces,z,s.error or status)
-                for s,f in zip(self.sources,self.frames) for z,status in [self.mapped(f)]]
+        return [(s.path.name,s.x,s.traces,z,s.error or (status if curve is not None else "FFT 网格异常"))
+                for s,f,curve in zip(self.sources,self.frames,self.filtered) for z,status in [self.mapped(f)]]
 
     def detail(self,i):
         return {f'P{k+1}':asdict(d) for k,d in self.frames[i].items()}

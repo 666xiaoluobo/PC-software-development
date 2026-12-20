@@ -127,7 +127,7 @@ class Inspector(QWidget):
             return
         if mode==1:
             curve=w.tracks.filtered[i]
-            self.lines[0]=('C 原谱',x,y,COLORS[0],False)
+            self.lines[0]=(w.signal_name()+' 原谱',x,y,COLORS[0],False)
             if curve is not None:
                 p.plot(x,curve,pen=pg.mkPen('#ec852e',width=2))
                 self.lines.append((w.tracks.label,x,curve,'#d27519',False))
@@ -150,7 +150,7 @@ class Inspector(QWidget):
         self.zoom.setEnabled(k in peaks)
         if k not in peaks:
             if k>=0:
-                self.status.setText('该谷未定位')
+                self.status.setText('特征未定位')
             ax=np.concatenate([r[1] for r in self.lines])
             ay=np.concatenate([r[2] for r in self.lines])
             p.setXRange(min(ax),max(ax),padding=.01)
@@ -167,7 +167,8 @@ class Inspector(QWidget):
             else:
                 seed,half,idx=w.windows[i][k]
             cut=slice(idx-5,idx+6)
-            xs,ys=x[cut],y[cut]
+            measured=w.tracks.filtered[i] if w.tracks and w.tracks.use_filtered else y
+            xs,ys=x[cut],measured[cut]
             poly=np.polyfit(xs-x[idx],ys,2)
             smooth=np.linspace(xs[0],xs[-1],121)
             fitted=np.polyval(poly,smooth-x[idx])
@@ -175,7 +176,10 @@ class Inspector(QWidget):
             p.plot(xs,ys,pen=None,symbol='o',symbolSize=6,symbolBrush=w.accent)
             p.plot(smooth,fitted,pen=pg.mkPen(COLORS[3],width=2.5))
             self.lines.append(('二次拟合',smooth,fitted,COLORS[3],False))
-            self.lines[0]=(name,x,y,COLORS[0],(xs[0],xs[-1]))
+            if measured is y:
+                self.lines[0]=(name,x,y,COLORS[0],(xs[0],xs[-1]))
+            else:
+                self.lines.append(('处理谱采样',xs,ys,'#d27519',True))
             self.status.setText(f'RMS {rms:.4f} dB')
             self.status.setToolTip(f'窗口 {seed-half:.3f} 至 {seed+half:.3f} nm · 11 点二次拟合')
             for boundary in [seed-half,seed+half]:
@@ -191,19 +195,19 @@ class Inspector(QWidget):
         legend='   '.join(f'<span style="color:{color if pos else w.accent}">━ {escape(label[:12])}</span>'
                           for pos,(label,_,_,color,_) in enumerate(self.lines))
         w.caption.setToolTip('  /  '.join(f'{i+1}  {r[0]}' for i,r in enumerate(self.lines)))
-        w.caption.setText('实验'+' · '+'CAB'[j]+'    '+legend)
+        w.caption.setText('实验'+' · '+w.signal_name()+'    '+legend)
 
     def save(self,path,trend=False):
         w=self.w
         i=w.files.currentRow()
-        j=w.channel.currentIndex()
+        j=0
         if trend:
             p=w.trend
             lines=w.trends.lines
             title=w.trends.title
             args=(title,p.getAxis('bottom').labelText,p.getAxis('left').labelText,p.viewRange(),lines,[])
         else:
-            label='实验光谱'+'  /  Trace '+'CAB'[j]
+            label='实验光谱'+'  /  Trace '+w.signal_name()
             if w.nav.currentRow()==0:
                 label+=' · '+self.view.currentText()
                 if self.view.currentIndex()>=2:
@@ -212,7 +216,7 @@ class Inspector(QWidget):
                     label+=' · '+w.tracks.label
             if w.nav.currentRow()==0 and self.view.currentIndex()<2 and self.focus.currentIndex() and not j and self.focus.currentIndex()-1 in w.peaks(i):
                 label+='  /  '+self.focus.currentText()
-            args=(label,'波长 (nm)','功率 (dBm)' if j else '归一化光谱 (dB)',w.chart.viewRange(),self.lines,self.marks)
+            args=(label,'波长 (nm)','信号 ('+w.signal_unit()+')',w.chart.viewRange(),self.lines,self.marks)
         if not any(np.isfinite(r[2]).any() for r in args[-2]):
             raise ValueError('暂无有效曲线')
         write_chart(path,w.journal.prefs['dpi'],*args)

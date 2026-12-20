@@ -72,7 +72,7 @@ class Settings(QWidget):
         line(layout,'主题',self.theme,'图表分辨率 DPI',self.dpi,None)
         general=layout
         layout=tab('解算质量')
-        section('四谷解算拦截   /   适用于四谷反演和四谷温差补偿')
+        section('可选温差补偿模型 · MI 残差上限')
         self.gates=[spin(0,0,100000,' pm') for _ in range(2)]
         line(layout,'回代 RMS',self.gates[0],'最大单谷绝对残差',self.gates[1],None)
         tip=QLabel('超过任一已启用的上限时保留诊断并隐藏试算值。0 表示关闭。请依据本批标定与噪声设定。')
