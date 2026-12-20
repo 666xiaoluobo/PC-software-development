@@ -102,14 +102,10 @@ class Trends:
         self.w.render()
 
     def details(self):
-        self.w.stop()
         QMessageBox.information(self.w,self.title,self.info.toolTip())
 
     def edit_inputs(self):
         w=self.w
-        w.stop()
-        if w.sim:
-            return
         key=w.temp_key()
         names=[r[0] for r in w.seq]
         dlg=QDialog(w)
@@ -146,7 +142,6 @@ class Trends:
             w.render()
 
     def export_fits(self):
-        self.w.stop()
         if not self.fit_rows:
             return warning(self.w,ValueError('没有可导出的拟合结果'))
         path,_=QFileDialog.getSaveFileName(self.w,'拟合参数','拟合参数.csv','CSV (*.csv)')
@@ -173,15 +168,15 @@ class Trends:
         for item in self.order.actions():
             item.setVisible(not fit)
         self.choose.setVisible(mode in (1,2,3,7,8))
-        self.edit.setVisible(fit and not w.sim)
-        self.title=('模拟设定 · ' if w.sim else '实验 · ')+self.metric.currentText()
+        self.edit.setVisible(fit)
+        self.title='实验 · '+self.metric.currentText()
         self.info.setText('')
         self.info.setToolTip('')
         self.info.setEnabled(False)
         self.info.setCursor(Qt.PointingHandCursor)
         w.plots.setStretch(2,3 if fit else 5)
         w.plots.setStretch(3,5 if fit else 3)
-        p.setLabel('bottom','模拟时间 (s)' if w.sim else '序号')
+        p.setLabel('bottom','序号')
         p.setLabel('left','')
         def message(text):
             p.clear()
@@ -199,7 +194,7 @@ class Trends:
             return message('请选择分析指标')
         seq=w.seq
         rows=seq[:i+1]
-        ids=np.arange(i+1)*w.sim_config['period']/1000 if w.sim else np.array(w.indices[:i+1])+1
+        ids=np.array(w.indices[:i+1])+1
         selected=[k for k,c in enumerate(self.checks) if c.isChecked()]
         prefix=self.prefix
         colors=[self.color(k) for k in range(max(4,len(self.checks)))]
@@ -220,17 +215,17 @@ class Trends:
             for k,item in enumerate(self.checks):
                 item.setEnabled(k<n)
             if not n:
-                return message('已选仅回放 · 可切换全谱寻谷' if not w.profile.currentIndex() and not w.sim else '整批未检出 · 请检查波段及参数')
+                return message('已选仅看原谱 · 可切换全谱寻谷' if not w.profile.currentIndex() else '整批未检出 · 请检查波段及参数')
             dips=[k for k in selected if k<n]
             if not dips:
                 return message('请勾选可用的谷位')
             if fit:
                 axis=mode-7
                 unit=['%RH','°C'][axis]
-                p.setLabel('bottom',('模拟 Δ' if w.sim else '')+['湿度 (%RH)','温度 (°C)'][axis])
+                p.setLabel('bottom',['湿度 (%RH)','温度 (°C)'][axis])
                 p.setLabel('left',('残差' if residual else '校正 '+symbol)+f' ({unit_y})')
-                known={} if w.sim else self.inputs.get(w.temp_key(),{})
-                if not w.sim and not known:
+                known=self.inputs.get(w.temp_key(),{})
+                if not known:
                     return message('点击“工况”填写独立温湿度记录')
                 try:
                     if w.tracks:
@@ -240,7 +235,7 @@ class Trends:
                         if metric==2:
                             samples=[(*r[:3],[w.inspector.marker(j,k,v) for k,v in enumerate(r[3])],*r[4:])
                                      for j,r in enumerate(seq)]
-                        results=fit_batch(samples,known,axis,w.sim,metric)
+                        results=fit_batch(samples,known,axis,False,metric)
                 except ValueError as exc:
                     return message(str(exc))
                 results=[f for f in results if f.dip in dips]
@@ -309,10 +304,10 @@ class Trends:
                 p.setXRange(1,max(2,w.indices[-1]+1),padding=.02)
                 p.enableAutoRange('y')
                 return
-            coeff=w.k if not w.sim and w.k is not None else COEFF[4:] if n==1 else COEFF[:4]
+            coeff=w.k if w.k is not None else COEFF[4:] if n==1 else COEFF[:4]
             axis=int(self.order.actions()[1].isChecked())
-            source='模型' if w.sim else w.cal_label()
-            known={} if w.sim else self.inputs.get(w.temp_key(),{})
+            source=w.cal_label()
+            known=self.inputs.get(w.temp_key(),{})
             if known:
                 try:
                     fitted=fit_batch(seq,known,axis)
@@ -349,18 +344,13 @@ class Trends:
             p.setLabel('left','C (dB)')
             series(0,'全谱最低值',[np.min(r[2][0]) for r in rows])
         else:
-            if mode==6 and w.sim:
-                return message('模拟设定无回代残差')
-            if not w.sim and (w.ref is None or not w.algorithm.currentIndex()):
+            if (w.ref is None or not w.algorithm.currentIndex()):
                 return message('请设置参考帧并选择解算方法')
             vals=[]
             for j,row in enumerate(rows):
-                if w.sim:
-                    vals.append(row[5:7])
-                else:
-                    diag=[]
-                    result=w.estimate(j,diag)[0]
-                    vals.append((diag[0].rms if diag else np.nan,) if mode==6 else
+                diag=[]
+                result=w.estimate(j,diag)[0]
+                vals.append((diag[0].rms if diag else np.nan,) if mode==6 else
                                 (result.rh,result.temp) if result else (np.nan,np.nan))
             if mode==6:
                 p.setLabel('left','RMS (pm)')
@@ -372,5 +362,5 @@ class Trends:
                 info('ΔRH / ΔT','蓝色 ΔRH (%RH) · 橙色 ΔT (°C)')
         if not self.lines:
             return message('截至当前帧无可用读数')
-        p.setXRange(0 if w.sim else 1,max(.1,(len(seq)-1)*w.sim_config['period']/1000) if w.sim else max(2,w.indices[-1]+1),padding=.02)
+        p.setXRange(1,max(2,w.indices[-1]+1),padding=.02)
         p.enableAutoRange('y')

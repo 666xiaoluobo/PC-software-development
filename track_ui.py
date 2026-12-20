@@ -29,7 +29,6 @@ def pick(w,event):
     view=w.chart.getViewBox()
     if not view.sceneBoundingRect().contains(event.scenePos()):
         return
-    w.stop()
     nm=view.mapSceneToView(event.scenePos()).x()
     if key==Qt.ShiftModifier:
         edit(w,nm)
@@ -42,7 +41,6 @@ def pick(w,event):
 
 
 def edit(w,nm=None,filters=False):
-    w.stop()
     t=w.tracks
     if not t:
         return

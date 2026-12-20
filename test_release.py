@@ -86,25 +86,22 @@ def test_reference_table():
         np.testing.assert_allclose(row[1:4],expected,rtol=1e-9)
 
 
-def test_report(tmp_path,monkeypatch):
-    from main import Window,QApplication
-    from reporting import generate
-    from pypdf import PdfReader
+def test_lightweight_empty(tmp_path,monkeypatch):
+    from main import Window,QApplication,QPushButton
     monkeypatch.setenv('FIBER_HOME',str(tmp_path))
     monkeypatch.setenv('FIBER_DATA',str(tmp_path/'missing'))
     app=QApplication.instance() or QApplication([])
     w=Window()
     try:
-        w.nav.setCurrentRow(8)
-        w.compare.move(1)
-        assert w.sim and len(w.compare.rows)==7
-        pdf=tmp_path/'demo.pdf'
-        generate(w,pdf)
-        pages=PdfReader(pdf).pages
-        assert len(pages)==5 and '算法对比' in pages[1].extract_text()
-        assert '模拟 60' in pages[-1].extract_text()
-        with pytest.raises(FileExistsError):
-            generate(w,pdf)
+        assert not w.seq and w.stack.currentWidget()==w.empty
+        assert [w.nav.item(i).text().strip() for i in range(w.nav.count())]==[
+            '监测主页','历史记录','设备管理','系统设置']
+        for i in (1,2,3,0):
+            w.nav.setCurrentRow(i)
+        for b in w.findChildren(QPushButton):
+            assert b.text() not in ('模拟采集','实验回放','算法对比','播放','实验报告','报警记录','答辩演示')
+        with pytest.raises(ValueError,match='旧模拟'):
+            w.restore([['方法'],['模拟']])
     finally:
         w.close()
         app.processEvents()

@@ -30,7 +30,7 @@ class Inspector(QWidget):
         self.view.addItems(['当前原谱','原谱对照','整批原谱','整批滤波'])
         self.view.currentIndexChanged.connect(w.render)
         self.choose=action('选帧',lambda:frames.choose(w))
-        self.choose.setToolTip('按原批次序号勾选或输入范围，应用到回放、分析及导出')
+        self.choose.setToolTip('按原批次序号勾选或输入范围，应用到分析及导出')
         self.processing=action('预处理',lambda:track_ui.edit(w,filters=True))
         self.processing.setToolTip('预览滤波方式，拖动或输入搜索波段')
         pin=QPushButton('固定')
@@ -38,6 +38,7 @@ class Inspector(QWidget):
         menu.addAction('固定当前原谱（最多 3 帧）',self.pin)
         menu.addAction('清除固定',self.clear)
         pin.setMenu(menu)
+        self.pin_button=pin
         self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         for obj in (self.view,self.choose,self.processing,self.focus,self.zoom,pin,self.status):
             row.addWidget(obj)
@@ -68,8 +69,6 @@ class Inspector(QWidget):
         _,x,traces=w.seq[i][:3]
         if w.tracks:
             return w.tracks.frames[i][k].db
-        if w.sim:
-            return np.interp(v,x,traces[0])
         idx=w.windows[i][k][2]
         cut=slice(idx-5,idx+6)
         return np.polyval(np.polyfit(x[cut]-x[idx],traces[0][cut],2),v-x[idx])
@@ -84,7 +83,7 @@ class Inspector(QWidget):
         prefix='P' if w.tracks else 'D'
         self.marks=[] if j else [(prefix+str(k+1),v,self.marker(i,k,v)) for k,v in peaks.items()]
         self.focus.setEnabled(not j)
-        if w.nav.currentRow()!=2:
+        if w.nav.currentRow()!=0:
             return
         enabled=w.tracks is not None and not j
         self.processing.setEnabled(enabled)
@@ -96,6 +95,10 @@ class Inspector(QWidget):
             self.view.setCurrentIndex(0)
             self.view.blockSignals(False)
             mode=0
+        self.zoom.setVisible(mode<2 and not j and self.focus.currentIndex()>0)
+        self.focus.setVisible(mode<2 and not j)
+        self.pin_button.setVisible(mode==0)
+        self.processing.setVisible(enabled)
         self.status.setText('')
         self.status.setToolTip('')
         if enabled and w.tracks.process['band']:
@@ -161,8 +164,6 @@ class Inspector(QWidget):
                     p.setXRange(seed-half,seed+half,padding=.03)
                     self.marks=[self.marks[list(peaks).index(k)]]
                     return
-            elif w.sim:
-                seed,half,idx=z[k],5,np.argmin(abs(x-z[k]))
             else:
                 seed,half,idx=w.windows[i][k]
             cut=slice(idx-5,idx+6)
@@ -190,7 +191,7 @@ class Inspector(QWidget):
         legend='   '.join(f'<span style="color:{color if pos else w.accent}">━ {escape(label[:12])}</span>'
                           for pos,(label,_,_,color,_) in enumerate(self.lines))
         w.caption.setToolTip('  /  '.join(f'{i+1}  {r[0]}' for i,r in enumerate(self.lines)))
-        w.caption.setText(('模拟' if w.sim else '实验')+' · '+'CAB'[j]+'    '+legend)
+        w.caption.setText('实验'+' · '+'CAB'[j]+'    '+legend)
 
     def save(self,path,trend=False):
         w=self.w
@@ -202,14 +203,14 @@ class Inspector(QWidget):
             title=w.trends.title
             args=(title,p.getAxis('bottom').labelText,p.getAxis('left').labelText,p.viewRange(),lines,[])
         else:
-            label=('模拟光谱' if w.sim else '实验光谱')+'  /  Trace '+'CAB'[j]
-            if w.nav.currentRow()==2:
+            label='实验光谱'+'  /  Trace '+'CAB'[j]
+            if w.nav.currentRow()==0:
                 label+=' · '+self.view.currentText()
                 if self.view.currentIndex()>=2:
                     label+=f' · {len(self.lines)} 帧（# 为批内序号）'
                 if w.tracks and self.view.currentIndex() in (1,3):
                     label+=' · '+w.tracks.label
-            if w.nav.currentRow()==2 and self.view.currentIndex()<2 and self.focus.currentIndex() and not j and self.focus.currentIndex()-1 in w.peaks(i):
+            if w.nav.currentRow()==0 and self.view.currentIndex()<2 and self.focus.currentIndex() and not j and self.focus.currentIndex()-1 in w.peaks(i):
                 label+='  /  '+self.focus.currentText()
             args=(label,'波长 (nm)','功率 (dBm)' if j else '归一化光谱 (dB)',w.chart.viewRange(),self.lines,self.marks)
         if not any(np.isfinite(r[2]).any() for r in args[-2]):
@@ -217,7 +218,6 @@ class Inspector(QWidget):
         write_chart(path,w.journal.prefs['dpi'],*args)
 
     def export(self,trend=False):
-        self.w.stop()
         path,fmt=QFileDialog.getSaveFileName(self,'保存科研图表','trend' if trend else 'spectrum','PNG (*.png);;PDF (*.pdf)')
         if path:
             if not path.lower().endswith(('.png','.pdf')):

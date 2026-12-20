@@ -31,9 +31,9 @@ def verify():
             if not filecmp.cmp(file,target/file.relative_to(folder),shallow=False):
                 raise ValueError(str(file))
         env=dict(os.environ,FIBER_HOME=str(root/'store'),FIBER_DATA=str(root/'absent'),QT_SCALE_FACTOR='1.5')
-        subprocess.run([str(target/(APP+'.exe')),'--smoke-test','--report-test'],
+        subprocess.run([str(target/(APP+'.exe')),'--smoke-test'],
                        env=env,check=True,timeout=60)
-        assert len(PdfReader(root/'store/test.pdf').pages)==5
+        assert (root/'store/smoke.txt').read_text()=='empty'
         print(VERSION,len(files),'files verified, 150% smoke test passed')
 
 

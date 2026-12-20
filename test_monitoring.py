@@ -1,7 +1,7 @@
 """V0.6 regression tests without private laboratory data."""
 import numpy as np
 from figures import ticks
-from monitoring import Journal,issues
+from monitoring import Journal
 from records import Store
 from spectra import simulate
 from analysis_core import locate
@@ -37,23 +37,14 @@ def test_fit_window():
     assert state=='ok' and np.isclose(z[0],1210.08,rtol=0,atol=1e-8)
 
 
-def test_alarm_store(tmp_path):
+def test_preferences_preserve_legacy(tmp_path):
     store=Store(tmp_path)
     j=Journal(store)
-    assert not issues('两法一致','',(15,30),5,j.prefs)
-    j.save(rh=2,temp=3,rms=4,dark=True)
-    assert not issues('两法一致','',(2,-3),4,j.prefs)
-    events=issues('两法一致','',(-3,4),6,j.prefs)
-    assert len(events)==3
-    assert issues('定位分歧','',(None,None),None,j.prefs)==['定位分歧']
-    assert issues('两法一致','本帧温度缺失',(None,None),None,j.prefs)==['本帧温度缺失']
-    for _ in range(3):
-        j.record('模拟','1',events)
-    assert len(j.query('模拟',True))==1
-    j.acknowledge(j.query()[0][0])
+    j.save(rh=2,dark=True)
+    j.save(gate_rms=5)
     store.db.close()
     store=Store(tmp_path)
     j=Journal(store)
-    assert not j.query('',True) and j.query()[0][-1]
-    assert j.prefs['dark'] and j.prefs['temp']==3
+    assert j.prefs['dark'] and j.prefs['rh']==2 and j.prefs['gate_rms']==5
+    assert not store.db.execute("SELECT 1 FROM sqlite_master WHERE name='alarms'").fetchone()
     store.db.close()

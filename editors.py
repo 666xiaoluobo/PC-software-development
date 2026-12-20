@@ -120,7 +120,7 @@ class Calibration(QWidget):
         self.versions.currentIndexChanged.connect(self.select)
         self.apply_button=action('应用所选版本',self.activate,True)
         line(layout,'标定版本',self.versions,self.apply_button,None,
-             action('返回回放',lambda:w.nav.setCurrentRow(1)))
+             action('返回主页',lambda:w.page(0)))
         self.grid=table(['通道','湿度系数  pm/%RH','温度系数  pm/°C','拟合 RMS  pm'])
         self.grid.itemChanged.connect(self.changed)
         self.grid.setMinimumHeight(145)
@@ -166,11 +166,11 @@ class Calibration(QWidget):
         self.versions.setCurrentIndex(max(0,self.versions.findData(w.cal_id)))
         self.versions.blockSignals(False)
         self.select()
-        if w.sim or w.profile.currentIndex()==0 or (w.tracks and not w.tracks.mapping):
-            self.feedback.setText('请选择定位模板或先完成四谷映射。模拟采集始终使用名义系数。')
+        if w.profile.currentIndex()==0 or (w.tracks and not w.tracks.mapping):
+            self.feedback.setText('请选择定位模板或先完成四谷映射。')
         for widget in [self.grid,self.name,self.versions,*self.findChildren(QPushButton)]:
-            if not isinstance(widget,QPushButton) or widget.text()!='返回回放':
-                widget.setEnabled(not w.sim and w.profile.currentIndex()!=0 and not (w.tracks and not w.tracks.mapping))
+            if not isinstance(widget,QPushButton) or widget.text()!='返回主页':
+                widget.setEnabled(w.profile.currentIndex()!=0 and not (w.tracks and not w.tracks.mapping))
 
     def select(self,*_):
         self.apply_button.setEnabled(True)

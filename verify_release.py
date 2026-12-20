@@ -44,21 +44,20 @@ def verify(full,exe):
         data,_=scan(BASE.parent/'数据')
         record(review(data,out/'全库复核.zip',BASE.parent/'02_论文正文/第五章_计算V0.1/manifest.csv'))
         run([sys.executable,str(BASE/'preview.py')],out)
-        record('完整界面回归通过，覆盖 31 批 259 份光谱、通信故障、算法切换、数据库重启及 PDF 分页。')
+        record('完整界面回归通过，覆盖 31 批 259 份光谱、通信故障、历史复算与科研图导出。')
     else:
         record('未请求本地全量界面回归。')
     if exe:
         binary=BASE/'dist'/('FiberMonitor-v'+VERSION)/('FiberMonitor-v'+VERSION+'.exe')
-        for name,data,pages in [('simulation',out/'absent',5),('local',BASE.parent/'数据',3)]:
-            if name=='local' and not full:
+        for name,data in [('empty',out/'absent'),('loaded',BASE.parent/'数据')]:
+            if name=='loaded' and not full:
                 continue
             home=out/name
             env.update(FIBER_HOME=str(home),FIBER_DATA=str(data))
-            run([str(binary),'--smoke-test','--report-test'],out)
-            pdf=PdfReader(home/'test.pdf')
-            if len(pdf.pages)!=pages or '光纤温湿度' not in pdf.pages[0].extract_text():
-                raise RuntimeError('打包报告检查失败')
-            record(f'目录版 {name} 启动、生成 {pages} 页中文报告并退出，检查通过。')
+            run([str(binary),'--smoke-test'],out)
+            if (home/'smoke.txt').read_text()!=name:
+                raise RuntimeError('打包启动检查失败')
+            record(f'目录版 {name} 启动及退出检查通过。')
     record('已完成本次选择的测试范围。')
     if full:
         from evidence import release_evidence

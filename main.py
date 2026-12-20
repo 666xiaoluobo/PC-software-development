@@ -1,16 +1,13 @@
 from tracking import Tracks,AUTO
 import track_ui
 from trends import Trends
-from catalog import Register,Catalog
 from quality import assess
-from evidence import choose_archive
-from presentation import Demo
 import sys
-from workbench import Devices,Compare
+from workbench import Devices
 from symbols import icon
 from PySide6.QtCore import QSize
 import json
-from monitoring import Journal, Settings, Alarms, Simulation, issues
+from monitoring import Journal, Settings
 from inspection import Inspector
 import sqlite3
 import hashlib
@@ -21,7 +18,7 @@ from PySide6.QtWidgets import *
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 import pyqtgraph as pg
-from spectra import ROOT, simulate, prepare, scan, np
+from spectra import ROOT, prepare, scan, np
 from PySide6.QtCore import QThread
 from PySide6.QtGui import QShortcut, QKeySequence
 from pathlib import Path
@@ -61,12 +58,12 @@ def title(box, text):
 class Window(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('光纤温湿度监测系统  ·  离线版 V'+VERSION)
+        self.setWindowTitle('光纤温湿度监测系统  ·  轻量版 V'+VERSION)
         area = self.screen().availableGeometry()
         self.setMinimumSize(920,480)
         self.resize(min(1440,area.width()-18),min(880,area.height()-48))
         self.store=Store()
-        self.register=Register(self.store.db)
+        self.legacy_metadata={}
         self.cal_id=0
         self.k=None
         self.temps={}
@@ -75,12 +72,11 @@ class Window(QWidget):
         self.rejected = []
         self.worker = None
         self.journal=Journal(self.store)
-        self.sim_config=self.journal.prefs['sim'].copy()
-        self.model=simulate(self.sim_config)
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(lambda:self.step(1))
+        self.seq=[]
+        self.sources=[]
+        self.indices=[]
+        self.subset=False
         self.dark=self.journal.prefs['dark']
-        self.sim = True
         root = QHBoxLayout(self)
         root.setContentsMargins(0,0,0,0)
         side = panel(root,name='rail')
@@ -90,47 +86,47 @@ class Window(QWidget):
         self.nav.setFixedWidth(130)
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.nav.setIconSize(QSize(21,21))
-        for key,label in zip(['monitor','play','wave','sliders','clock','plug','settings','warning','bars','clock'],
-                             ['监测主页','实验回放','光谱分析','参数标定','历史数据','设备管理','系统设置','报警管理','算法对比','实验台账']):
+        for key,label in [('monitor','监测主页'),('clock','历史记录'),('plug','设备管理'),('settings','系统设置')]:
             self.nav.addItem(QListWidgetItem(icon(key),'  '+label))
         side.addWidget(self.nav)
-        self.demo_button=button('答辩演示  F5',self.show_demo)
-        self.demo_button.setObjectName('active')
-        side.addWidget(self.demo_button)
-        self.rail=side.parentWidget()
-        self.badge=button('报警记录',lambda:self.nav.setCurrentRow(7))
-        side.addWidget(self.badge)
         side.addWidget(QLabel('  LOCAL    /    V'+VERSION))
         body = panel(root,1,name='base')
         head = panel(body,horizontal=True)
         self.brand=title(head,'光纤温湿度监测系统')
         head.addStretch()
-        self.local = button('实验回放',lambda:self.mode(False))
-        self.fake = button('模拟采集',lambda:self.mode(True))
         self.open_button = button('打开目录',self.open_root)
         head.addWidget(self.open_button)
-        head.addWidget(self.local)
-        head.addWidget(self.fake)
-        head.addWidget(button('实验报告',self.export_report))
-        head.addWidget(button('材料归档',lambda:choose_archive(self)))
         head.addWidget(button('切换主题',self.theme))
         head.addWidget(button('全屏 / F11',self.full))
         self.stack = QStackedWidget()
         body.addWidget(self.stack,1)
         main = QWidget()
         self.stack.addWidget(main)
+        self.workspace=main
+        self.empty=QWidget()
+        welcome=QVBoxLayout(self.empty)
+        welcome.setAlignment(Qt.AlignCenter)
+        title(welcome,'打开本地光谱开始分析')
+        welcome.addWidget(QLabel('选择包含四列 CSV 光谱的文件夹，或在设备管理中手动采集。'))
+        line=QHBoxLayout()
+        welcome.addLayout(line)
+        choose=button('打开光谱目录',self.open_root)
+        choose.setObjectName('active')
+        line.addWidget(choose)
+        line.addWidget(button('设备管理',lambda:self.nav.setCurrentRow(2)))
         mid = QHBoxLayout(main)
         mid.setContentsMargins(0,0,0,0)
         seq = panel(mid)
         self.drawer = seq.parentWidget()
         self.drawer.setFixedWidth(192)
-        title(seq,'实验序列')
+        self.drawer.hide()
+        title(seq,'光谱文件')
         self.files = QListWidget()
         seq.addWidget(self.files)
         self.plots=plots=QVBoxLayout()
         mid.addLayout(plots,1)
         bar = panel(plots,horizontal=True)
-        bar.addWidget(button('☰  序列',lambda:self.drawer.setVisible(self.drawer.isHidden())))
+        bar.addWidget(button('☰ 文件',self.pick_file))
         self.group = QComboBox()
         self.group.setMinimumContentsLength(8)
         self.group.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -139,9 +135,6 @@ class Window(QWidget):
         self.group.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
         self.group.setMaxVisibleItems(14)
         bar.addWidget(self.group,2)
-        self.sim_button=button('模拟参数',self.configure_model)
-        bar.addWidget(self.sim_button)
-
         self.info = QLabel()
         self.info.setMinimumWidth(120)
         self.info.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
@@ -152,6 +145,7 @@ class Window(QWidget):
         self.methods = panel(plots,horizontal=True)
         self.profile = QComboBox()
         self.profile.addItems([*PROFILES,AUTO])
+        self.profile.setItemText(0,'仅看原谱')
         self.tracks=None
         self.track_settings={}
         self.algorithm = QComboBox()
@@ -177,6 +171,8 @@ class Window(QWidget):
         box.addLayout(heading)
         self.caption=title(heading,'')
         heading.setStretch(0,1)
+        self.expand=button('展开光谱',self.toggle_chart)
+        heading.addWidget(self.expand)
         heading.addWidget(button('导出光谱',self.inspector.export))
         self.chart = pg.PlotWidget()
         box.addWidget(self.chart)
@@ -196,21 +192,11 @@ class Window(QWidget):
             p.setMinimumSize(320,100)
         ctrl = panel(plots,horizontal=True)
         ctrl.addWidget(button('上一帧',lambda:self.manual(-1)))
-        self.play = button('播放',self.toggle)
-        self.play.setIcon(icon('play','#ffffff'))
-        self.play.setObjectName('active')
-        ctrl.addWidget(self.play)
         ctrl.addWidget(button('下一帧',lambda:self.manual(1)))
         self.seek = QSlider(Qt.Horizontal)
         ctrl.addWidget(self.seek,1)
         self.counter = QLabel()
         ctrl.addWidget(self.counter)
-        self.speed = QComboBox()
-        self.speed.addItems(['0.5×','1×','2×','4×'])
-        self.speed.setCurrentIndex(self.journal.prefs['speed'])
-        self.speed.currentIndexChanged.connect(self.update_interval)
-        self.update_interval()
-        ctrl.addWidget(self.speed)
         ctrl.addWidget(button('存档',self.archive))
         ctrl.addWidget(button('导出',self.export))
         right = QVBoxLayout()
@@ -247,20 +233,16 @@ class Window(QWidget):
         self.note.setWordWrap(True)
         self.note.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         box.addWidget(self.note)
-        self.cal_button=button('参数标定',lambda:self.nav.setCurrentRow(3))
+        self.cal_button=button('参数标定',self.open_calibration)
         box.addWidget(self.cal_button)
-        box.addWidget(button('双谷与四谷对比  ›',lambda:self.nav.setCurrentRow(8)))
         self.details = QTextBrowser()
         self.details.setOpenLinks(False)
         self.details.anchorClicked.connect(self.jump)
         self.calibration=Calibration(self)
         self.history=History(self)
         self.devices=Devices(self)
-        self.compare=Compare(self)
         self.settings=Settings(self)
-        self.alarms=Alarms(self)
-        self.catalog=Catalog(self)
-        for page in [self.calibration,self.history,self.devices,self.settings,self.alarms,self.compare,self.catalog]:
+        for page in [self.history,self.devices,self.settings,self.calibration,self.empty]:
             self.stack.addWidget(page)
         self.files.currentRowChanged.connect(self.render)
         self.seek.valueChanged.connect(self.files.setCurrentRow)
@@ -268,17 +250,13 @@ class Window(QWidget):
         self.group.currentIndexChanged.connect(self.reload)
         self.nav.currentRowChanged.connect(self.page)
         self.nav.setCurrentRow(0)
-        self.mode(True)
+        self.nav.itemClicked.connect(lambda item:self.page(0) if self.nav.row(item)==0 and self.stack.currentWidget()==self.calibration else None)
         self.theme(False)
-        self.demo_shortcut=QShortcut(QKeySequence('F5'),self)
-        self.demo_shortcut.activated.connect(self.show_demo)
         self.keys = []
-        for key,cmd in [('Space',self.toggle),('Ctrl+Right',lambda:self.manual(1)),('Ctrl+Left',lambda:self.manual(-1)),('Ctrl+O',self.open_root),('Ctrl+E',self.export),('Ctrl+P',self.export_report)]:
+        for key,cmd in [('Ctrl+Right',lambda:self.manual(1)),('Ctrl+Left',lambda:self.manual(-1)),('Ctrl+O',self.open_root),('Ctrl+E',self.export)]:
             shortcut=QShortcut(QKeySequence(key),self)
-            shortcut.activated.connect(lambda fn=cmd: fn() if self.stack.currentIndex()==0 or fn in (self.open_root,self.export_report) else None)
+            shortcut.activated.connect(lambda fn=cmd: fn() if self.stack.currentIndex()==0 or fn==self.open_root else None)
             self.keys.append(shortcut)
-        self.seek.sliderPressed.connect(self.stop)
-        self.files.itemClicked.connect(lambda _:self.stop())
         self.status=QLabel()
         self.status.setMinimumWidth(1)
         self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
@@ -291,18 +269,30 @@ class Window(QWidget):
                 default = exe.parent.parent.parent/'数据'
         self.load_root(Path(os.environ.get("FIBER_DATA") or self.journal.prefs["root"] or default),True)
         self.fit_workspace()
-        if '--report-test' in sys.argv:
-            from reporting import generate
-            generate(self,self.store.path.parent/'test.pdf')
         if '--smoke-test' in sys.argv:
-            QTimer.singleShot(300,self.close)
+            def smoke():
+                name='loaded' if self.seq else 'empty'
+                (self.store.path.parent/'smoke.txt').write_text(name,encoding='utf8')
+                self.close()
+            QTimer.singleShot(300,smoke)
 
-    def show_demo(self):
-        self.stop()
-        dialog=Demo(self)
-        dialog.setWindowState(Qt.WindowFullScreen)
-        dialog.exec()
-        dialog.deleteLater()
+    def pick_file(self):
+        if self.width()>=1100:
+            self.drawer.setVisible(self.drawer.isHidden())
+            return
+        names=[row[0] for row in self.seq]
+        name,ok=QInputDialog.getItem(self,'光谱文件','选择文件',names,self.files.currentRow(),False)
+        if ok:
+            self.files.setCurrentRow(names.index(name))
+
+    def toggle_chart(self):
+        panel=self.trend.parentWidget()
+        panel.setVisible(panel.isHidden())
+        self.expand.setText('显示趋势' if panel.isHidden() else '展开光谱')
+
+    def open_calibration(self):
+        self.calibration.refresh()
+        self.stack.setCurrentWidget(self.calibration)
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -337,22 +327,9 @@ class Window(QWidget):
         self.nav.setFixedWidth(116 if compact else 130)
         self.files.setStyleSheet("QListWidget::item {padding:5px 3px;}" if small else "")
         self.nav.setStyleSheet('QListWidget::item {padding:3px 2px;}' if small else 'QListWidget::item {padding:6px 3px;}' if compact else '')
+        if self.width()<1100:
+            self.drawer.hide()
         self.drawer.setFixedWidth(98 if self.width()<1100 else 135 if compact else 192)
-
-    def export_report(self):
-        self.stop()
-        filename='模拟报告' if self.sim else '实验回放报告'
-        path,_=QFileDialog.getSaveFileName(self,'导出当前整批 PDF',filename+'.pdf','PDF (*.pdf)')
-        if not path:
-            return
-        if not path.lower().endswith('.pdf'):
-            path+='.pdf'
-        try:
-            from reporting import generate
-            generate(self,path)
-            self.status.setText('报告已保存 · '+path)
-        except Exception as exc:
-            QMessageBox.warning(self,'报告生成失败',str(exc))
 
     def closeEvent(self,event):
         if self.devices.job is not None:
@@ -372,7 +349,6 @@ class Window(QWidget):
     def open_root(self):
         if not self.open_button.isEnabled():
             return
-        self.stop()
         path=QFileDialog.getExistingDirectory(self,'选择本地光谱根目录')
         if path:
             self.load_root(Path(path))
@@ -395,18 +371,22 @@ class Window(QWidget):
         if not data:
             self.status.setText(f'未找到四列光谱 · 跳过 {len(rejected)} 份 · 保留当前数据，请重新打开目录')
             return
-        self.stop()
         self.data,self.rejected=data,rejected
-        self.register.load(data)
+        # Honor old calibration exclusions without creating or editing a catalog.
+        if self.store.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='catalog'").fetchone():
+            self.legacy_metadata={r[:3]:r[3:] for r in self.store.db.execute('SELECT * FROM catalog')}
         self.group.blockSignals(True)
         self.group.clear()
         for name,items in data.items():
             self.group.addItem(f'{name.removeprefix("MI湿度/MI湿度/")}   ({len(items)})',name)
         self.group.setCurrentIndex(next((i for i,g in enumerate(data) if g.endswith('厚sio2/湿度-上升')),0))
         self.group.blockSignals(False)
+        self.files.clear()
         self.seq=[]
-        self.mode(False)
-        self.status.setText(f'本地索引   {len(data)} 批  /  {sum(map(len,data.values()))} 份    ·    跳过 {len(rejected)} 份    |    空格 播放    Ctrl + ← / → 切帧    Ctrl + E 导出')
+        self.reload()
+        self.nav.setCurrentRow(0)
+        self.page(0)
+        self.status.setText(f'本地索引   {len(data)} 批  /  {sum(map(len,data.values()))} 份    ·    跳过 {len(rejected)} 份    |    Ctrl + ← / → 切帧    Ctrl + E 导出')
         self.status.setToolTip(str(self.worker.root))
 
     def full(self):
@@ -422,7 +402,7 @@ class Window(QWidget):
         if flip:
             self.dark = not self.dark
             self.journal.save(dark=self.dark)
-            if self.nav.currentRow()==6:
+            if self.nav.currentRow()==3:
                 self.settings.theme.setCurrentIndex(int(self.dark))
         bg,card,ink,line,accent = ('#101923','#172536','#e4f0fc','#344659','#51e3ce') if self.dark else ('#edf2f8','#ffffff','#183251','#dce5ef','#1168d8')
         self.accent = accent
@@ -456,7 +436,7 @@ class Window(QWidget):
         """)
         for val,color in zip(self.metrics,[accent,'#ef8b31' if self.dark else '#c15c09']):
             val.setStyleSheet(f'color:{color};font-size:{18 if dense else 26}px;font-weight:bold')
-        for p in [self.chart,self.trend,self.devices.plot,self.compare.chart]:
+        for p in [self.chart,self.trend,self.devices.plot]:
             p.setBackground(card)
             for axis in ['left','bottom']:
                 a = p.getAxis(axis)
@@ -464,39 +444,7 @@ class Window(QWidget):
                 a.setTextPen(ink)
         self.render()
 
-    def update_interval(self,*_):
-        period=self.sim_config['period'] if self.sim else 1000
-        self.timer.setInterval(round(period*2/(2**self.speed.currentIndex())))
-
-    def configure_model(self):
-        self.stop()
-        dialog=Simulation(self)
-        if dialog.exec():
-            self.sim_config=dialog.config()
-            self.journal.save(sim=self.sim_config)
-            self.model=simulate(self.sim_config)
-            self.reload()
-
-    def mode(self,sim):
-        if not sim and not self.data:
-            self.open_root()
-            return
-        if sim==self.sim and getattr(self,'seq',None):
-            self.nav.setCurrentRow(0)
-            return
-        self.files.clear()
-        self.sim = sim
-        self.nav.setCurrentRow(0)
-        self.sim_button.setVisible(sim)
-        self.group.setVisible(not sim)
-        self.channel.setCurrentIndex(0)
-        self.channel.setVisible(not sim)
-        for b,on in [(self.local,not sim),(self.fake,sim)]:
-            b.setStyleSheet('background:#1165cd;color:white' if on else '')
-        self.reload()
-
     def select_frames(self,indices,current):
-        self.stop()
         batch=self.data[self.group.currentData()]
         if self.tracks:
             target=(self.group.currentData(),tuple((batch[i].path.name,batch[i].digest) for i in indices))
@@ -524,23 +472,17 @@ class Window(QWidget):
         self.status.setText(f'已选 {len(indices)} / {len(batch)} 帧 · 已重新分析，请复核轨迹编号和参考帧')
 
     def reload(self):
-        self.stop()
-        self.sources=[] if self.sim else self.data[self.group.currentData()]
-        self.indices=list(range(len(self.model if self.sim else self.sources)))
-        self.temps={} if self.sim else self.session_temps.get(self.temp_key(),{})
-        self.methods.parentWidget().setVisible(not self.sim)
-        if self.sim:
-            c=self.sim_config
-            self.sim_button.setText(f"模拟参数  ·  {c['wave']}  /  {c['period']} ms  /  {c['fault']}")
+        self.sources=self.data[self.group.currentData()]
+        self.indices=list(range(len(self.sources)))
+        self.temps=self.session_temps.get(self.temp_key(),{})
         self.profile.blockSignals(True)
-        self.profile.setCurrentIndex(0 if self.sim else len(PROFILES))
+        self.profile.setCurrentIndex(len(PROFILES))
         self.profile.blockSignals(False)
         self.group.setToolTip(self.group.currentText())
         self.profile.setToolTip('全谱寻谷独立检测各谷。固定模板沿用第五章窗口。切换会清除参考帧。')
         self.reprocess()
 
     def reprocess(self,*_):
-        self.stop()
         self.ref = None
         self.cal_id=0
         self.k=None
@@ -549,15 +491,13 @@ class Window(QWidget):
         self.dt.setValue(0)
         self.windows=[]
         self.inspector.reset()
-        self.update_interval()
         self.tracks=None
-        if not self.sim and self.profile.currentText()==AUTO:
+        if self.profile.currentText()==AUTO:
             self.tracks=Tracks(self.sources,self.track_settings.get(self.track_key()))
             self.seq=self.tracks.sequence()
         else:
-            self.seq = self.model if self.sim else prepare(self.sources,self.profile.currentText(),self.windows)
-        self.inspector.choose.setVisible(not self.sim)
-        self.subset=not self.sim and len(self.sources)!=len(self.data[self.group.currentData()])
+            self.seq = prepare(self.sources,self.profile.currentText() if self.profile.currentIndex() else '仅回放',self.windows)
+        self.subset=len(self.sources)!=len(self.data[self.group.currentData()])
         self.inspector.choose.setText(f'选帧 {len(self.seq)}' if self.subset else '选帧')
         self.track_button.setVisible(self.tracks is not None)
         self.algorithm.setEnabled(not self.tracks or bool(self.tracks.mapping))
@@ -585,14 +525,13 @@ class Window(QWidget):
         self.render()
 
     def set_reference(self):
-        self.stop()
         i = self.files.currentRow()
         if i>=0 and self.seq[i][4]=='两法一致':
             self.ref = i
             self.render()
 
     def scope(self):
-        label='模拟' if self.sim else self.group.currentData()+' / '+self.profile.currentText()
+        label=self.group.currentData()+' / '+self.profile.currentText()
         if self.tracks:
             label+=' / '+self.mapping_label()+' / '+hashlib.sha256(dump(self.tracks.settings()).encode()).hexdigest()[:12]
         if self.subset:
@@ -620,7 +559,6 @@ class Window(QWidget):
         return tuple((r.path.name,r.digest) for r in self.sources)
 
     def edit_temperatures(self):
-        self.stop()
         if TemperatureEditor(self).exec():
             self.session_temps[self.temp_key()]=self.temps
             self.render()
@@ -635,19 +573,15 @@ class Window(QWidget):
         return None
 
     def metadata(self,i):
-        if self.sim:
-            return ('','','','','')
         group=self.group.currentData()
         r=self.sources[i]
-        return self.register.get((group,r.path.name,r.digest))
+        return self.legacy_metadata.get((group,r.path.name,r.digest),('','','','',''))
 
     def inapplicable(self,i):
         return self.metadata(i)[3]=='不适用' or (self.ref is not None and self.metadata(self.ref)[3]=='不适用')
 
     def estimate(self,i,details=None):
         f = self.seq[i]
-        if self.sim:
-            return None,'模型输入 · 非测量结果'
         if self.tracks and not self.tracks.mapping:
             return None,'全谱跟踪 · 未映射四谷'
         if f[4]!='两法一致':
@@ -659,7 +593,7 @@ class Window(QWidget):
         if self.algorithm.currentIndex()==2 and len(f[3])!=4:
             return None,'四谷反演需要完整的 MI 四谷'
         if self.inapplicable(i):
-            return None,'台账标定不适用 · 请复核当前或参考帧'
+            return None,'历史标定不适用 · 请复核当前或参考帧'
         dt = self.delta(i)
         if self.algorithm.currentIndex()==3 and dt is None:
             return None,'参考帧温度缺失' if self.seq[self.ref][0] not in self.temps else '本帧温度缺失'
@@ -679,27 +613,8 @@ class Window(QWidget):
             return None,diag.reason
         return result,self.cal_label()+'试算 · 非实测'
 
-    def stop(self):
-        self.timer.stop()
-        self.play.setText('播放')
-
-    def toggle(self):
-        if self.timer.isActive():
-            self.stop()
-        else:
-            if self.files.currentRow()==len(self.seq)-1:
-                self.files.setCurrentRow(0)
-            self.play.setText('暂停')
-            self.timer.start()
-
     def manual(self,delta):
-        self.stop()
-        self.step(delta)
-
-    def step(self,delta):
         self.seek.setValue(self.seek.value()+delta)
-        if self.seek.value()==self.seek.maximum():
-            self.stop()
 
     def render(self,*_):
         i = self.files.currentRow()
@@ -714,7 +629,7 @@ class Window(QWidget):
         self.counter.setText(f'{i+1} / {len(self.seq)}')
         self.info.setToolTip(f'{name} · {len(x)} 点')
         self.info.setText((f'#{self.indices[i]+1} ' if self.subset else '')+f'{name[:16]} · {len(x)} 点')
-        self.caption.setText(('模拟采集    /    ' if self.sim else '本地原谱    /    ')+['归一化光谱 C','输出光谱 A','参考光谱 B'][j])
+        self.caption.setText(('本地原谱    /    ')+['归一化光谱 C','输出光谱 A','参考光谱 B'][j])
         p = self.chart
         p.clear()
         p.setLabel('bottom','波长  (nm)')
@@ -734,13 +649,13 @@ class Window(QWidget):
         p.setYRange(min(channels[j]),max(channels[j]),padding=.14)
         self.inspector.draw(i,j)
         self.state.setText('波谷定位    /    '+str(len(z))+' 谷')
-        self.quality.setText(state)
+        self.quality.setText(state.replace("仅回放","仅看原谱"))
         good=state in ('两法一致','模型设定','仅回放','全谱跟踪')
         self.quality.setStyleSheet('border-radius:5px;padding:6px 8px;font-weight:bold;'+
             ('background:#d8f4ec;color:#076452' if good else 'background:#ffedcc;color:#934713'))
-        prefix='模拟' if self.sim else '试算'
+        prefix='试算'
         self.metric_titles[0].setText(prefix+'   ΔRH')
-        self.metric_titles[1].setText(('外部' if not self.sim and self.algorithm.currentIndex() in (1,3) else prefix)+'   ΔT')
+        self.metric_titles[1].setText(('外部' if self.algorithm.currentIndex() in (1,3) else prefix)+'   ΔT')
         reference=self.seq[self.ref][3] if self.ref is not None else None
         table_rows=[]
         for n,v in enumerate(z):
@@ -762,6 +677,8 @@ class Window(QWidget):
         else:
             self.quality.setToolTip('')
             self.values.setToolTip('')
+        self.reference.setVisible(not self.tracks or bool(self.tracks.mapping))
+        self.algorithm.setVisible(not self.tracks or bool(self.tracks.mapping))
         self.reference.setEnabled(state=='两法一致')
         self.reference.setText('设为参考' if self.ref is None else '参考 '+self.seq[self.ref][0][:14]+' · 重设')
         self.cal_button.setEnabled(not self.tracks or bool(self.tracks.mapping))
@@ -769,17 +686,17 @@ class Window(QWidget):
         self.temp_button.setText(f'温度表 {len(self.temps)}/{len(self.seq)}')
         details=[]
         result,reason = self.estimate(i,details)
-        self.note.setStyleSheet('font-weight:bold;color:#dc8228' if not result and not self.sim else '')
+        self.note.setStyleSheet('font-weight:bold;color:#dc8228' if not result else '')
         self.note.setText(reason)
         if self.tracks and not self.tracks.mapping:
             self.cal_button.setText('选谷与参数中映射四谷')
         self.residual.setStyleSheet('padding:6px;border-radius:5px;background:'+('#253750' if self.dark else '#edf3fb'))
-        self.residual.setText('模型输入 · 无反演残差' if self.sim else '反演残差 RMS     —')
+        self.residual.setText('反演残差 RMS     —')
         if result:
             source = '外部温差' if self.algorithm.currentIndex() in (1,3) else '反演温差'
             self.residual.setText(f'回代残差 RMS   {result.rms:.2f} pm' if len(z)>1 else '单谷补偿 · 无独立残差')
             self.note.setText(f'{reason}\n{source} · 未补偿 {result.raw:+.2f} %RH')
-        values = f[5:] if self.sim else (result.rh,result.temp) if result else (None,None)
+        values = (result.rh,result.temp) if result else (None,None)
         d=details[0] if details else None
         prefs=self.journal.prefs
         if d:
@@ -794,22 +711,12 @@ class Window(QWidget):
                 self.quality.setText('定位一致 · 未设残差限值')
         else:
             self.residual.setToolTip('')
-        messages=issues(state,reason,values,d.rms if d else None,prefs)
-        self.badge.setText('⚠  '+str(len(messages))+' 项报警' if messages else '报警记录')
-        self.badge.setStyleSheet('background:#ae3c20;color:white' if messages else '')
-        self.badge.setToolTip('；'.join(messages))
-        try:
-            self.journal.record(self.scope(),name,messages)
-        except sqlite3.Error as exc:
-            self.badge.setText('记录失败')
-            self.badge.setToolTip(str(exc))
         for k,u in enumerate([' %RH',' °C']):
             self.metrics[k].setText((f'{values[k]:+.2f}' if values[k] is not None else '—')+u)
         self.trends.draw(i)
 
     def export(self):
-        self.stop()
-        path,_ = QFileDialog.getSaveFileName(self,'导出当前序列','模拟设定.csv' if self.sim else '谷位记录.csv','CSV (*.csv)')
+        path,_ = QFileDialog.getSaveFileName(self,'导出当前序列','谷位记录.csv','CSV (*.csv)')
         if path:
             try:
                 self.save(path)
@@ -823,21 +730,21 @@ class Window(QWidget):
         rows=[['来源','编号','状态','D1_nm','D2_nm','D3_nm','D4_nm','模拟ΔRH_%RH','模拟ΔT_°C','版本','SHA256',
                '定位配置','方法','参考文件','设置ΔT_°C','试算ΔRH_%RH','试算ΔT_°C','残差RMS_pm','未补偿_%RH','说明',
                '外部温度_°C','标定','系数矩阵_json','整批温差_°C','快照时间','模拟配置_json','模拟时间_s','RMS拦截_pm','单谷拦截_pm','最大残差谷','D1残差_pm','D2残差_pm','D3残差_pm','D4残差_pm','样品','工况','实验日期','标定适用性','依据']]
-        src='模拟' if self.sim else self.group.currentData()
+        src=self.group.currentData()
         k=self.k if self.k is not None else (COEFF[4:] if self.profile.currentText()=='LPFG S3' else COEFF[:4])
         for i,f in enumerate(self.seq):
             details=[]
             r,reason=self.estimate(i,details)
             d=details[0] if details else None
-            digest='' if self.sim else self.sources[i].digest
+            digest=self.sources[i].digest
             ref=self.seq[self.ref][0] if self.ref is not None else ''
             dt=self.delta(i)
             rows.append([src,f[0],f[4],*f[3],*(['']*(4-len(f[3]))),*(f[5:] or ['','']),VERSION,digest,
-                         '' if self.sim else self.profile.currentText(),'模拟' if self.sim else self.algorithm.currentText(),
+                         self.profile.currentText(),self.algorithm.currentText(),
                          ref,'' if dt is None else dt,*([r.rh,r.temp,r.rms,r.raw] if r else ['','',d.rms if d else '','']),reason,
-                         self.temps.get(f[0],''),self.cal_label(),dump(k.tolist()) if self.sim or self.profile.currentIndex() else '',
-                         self.dt.value() if self.algorithm.currentIndex()==1 else '',stamp,dump(self.sim_config) if self.sim else '',
-                         i*self.sim_config['period']/1000 if self.sim else '',
+                         self.temps.get(f[0],''),self.cal_label(),dump(k.tolist()) if self.profile.currentIndex() else '',
+                         self.dt.value() if self.algorithm.currentIndex()==1 else '',stamp,'',
+                         '',
                          self.journal.prefs['gate_rms'],self.journal.prefs['gate_peak'],
                          'D'+str(d.largest+1) if d else '',*(d.residuals if d else ['']*4),*self.metadata(i)])
         if self.tracks:
@@ -857,11 +764,10 @@ class Window(QWidget):
         export_rows(path,self.snapshot())
 
     def archive(self):
-        self.stop()
-        label='模拟采集' if self.sim else self.algorithm.currentText()+' / '+self.cal_label()
+        label=self.algorithm.currentText()+' / '+self.cal_label()
         try:
             idx=self.store.add('run',self.scope(),label,self.snapshot())
-            self.status.setText(f'已存档 #{idx}   ·   {len(self.seq)} 帧   ·   在「历史数据」查看或导出')
+            self.status.setText(f'已存档 #{idx}   ·   {len(self.seq)} 帧   ·   在「历史记录」查看或导出')
         except (sqlite3.Error,ValueError) as exc:
             QMessageBox.warning(self,'存档失败',str(exc))
 
@@ -869,13 +775,7 @@ class Window(QWidget):
         frames=[dict(zip(rows[0],row)) for row in rows[1:]]
         first=frames[0]
         if first['方法']=='模拟':
-            from spectra import DEFAULT_SIM
-            self.sim_config=json.loads(first['模拟配置_json']) if first.get('模拟配置_json') else DEFAULT_SIM.copy()
-            self.model=simulate(self.sim_config)
-            self.mode(True)
-            self.reload()
-            self.files.setCurrentRow(0)
-            return
+            raise ValueError('旧模拟记录可在历史中查看或导出，轻量版不提供模拟复算。')
         src=first['来源']
         ids=[(r['编号'],r['SHA256']) for r in frames]
         batch=self.data.get(src,[])
@@ -888,7 +788,7 @@ class Window(QWidget):
         if any(hashlib.sha256(s.path.read_bytes()).hexdigest()!=s.digest for s in selected):
             raise ValueError('磁盘原谱已变化，请重新扫描数据目录')
         method=self.algorithm.findText(first['方法'])
-        profile=self.profile.findText(first['定位配置'])
+        profile=self.profile.findText(first['定位配置'].replace('仅回放','仅看原谱'))
         if min(method,profile)<0:
             raise ValueError('当前版本不支持此方法或模板')
         cal=first['标定']
@@ -899,7 +799,6 @@ class Window(QWidget):
             if dump(data['k'])!=first['系数矩阵_json'] or data['hashes']!=[h for _,h in ids]:
                 raise ValueError('标定快照不匹配')
             matrix=np.array(data['k'])
-        self.mode(False)
         self.group.setCurrentIndex(self.group.findData(src))
         self.indices,self.sources=indices,selected
         if first['定位配置']==AUTO:
@@ -914,53 +813,30 @@ class Window(QWidget):
         self.algorithm.setCurrentIndex(method)
         if method==1:
             self.dt.setValue(first['整批温差_°C'])
-        self.nav.setCurrentRow(1)
+        self.nav.setCurrentRow(0)
         self.files.setCurrentRow(self.ref or 0)
         self.render()
-        self.status.setText('已载入复算 · 使用当前阈值及台账，原始历史快照保持不变')
+        self.status.setText('已载入复算 · 使用当前阈值及历史标定限制，原始历史快照保持不变')
 
     def jump(self,url):
-        self.mode(False)
         self.group.setCurrentIndex(int(url.path()))
-        self.nav.setCurrentRow(1)
+        self.nav.setCurrentRow(0)
 
     def page(self,i):
-        self.stop()
-        self.stack.setCurrentIndex(0 if i<3 else i-2)
-        if i==9:
-            self.catalog.refresh()
-            return
-        if i==8:
-            self.compare.refresh()
-            return
-        self.inspector.setVisible(i==2)
-        if i==6:
-            self.settings.load(self.journal.prefs)
-            return
-        if i==7:
-            self.alarms.refresh()
-            return
-        if i<3:
-            self.drawer.setVisible(i==1)
-            if i==1 and self.sim and self.data:
-                self.mode(False)
-                self.nav.setCurrentRow(1)
-            if i==2:
-                self.channel.setCurrentIndex(0)
-            self.trend.parentWidget().setVisible(i!=2)
+        if i==0:
+            self.stack.setCurrentWidget(self.workspace if self.seq else self.empty)
             self.render()
             return
+        self.stack.setCurrentIndex(i)
         if i==3:
-            self.calibration.refresh()
-            return
-        elif i==4:
-            content = '批次索引 · 点击目录进入回放'
+            self.settings.load(self.journal.prefs)
+        if i==1:
+            content='本地光谱目录'
             for idx,(group,seq) in enumerate(self.data.items()):
                 content += f'<p><a href="batch:{idx}">{escape(group)}</a>　{len(seq)} 份</p>'
             content += '<hr>已跳过'+''.join(f'<p>{escape(str(p.name))}　{escape(reason)}</p>' for p,reason in self.rejected)
             self.details.setHtml(content)
             self.history.refresh()
-            return
 
 if __name__=='__main__':
     app = QApplication(sys.argv)

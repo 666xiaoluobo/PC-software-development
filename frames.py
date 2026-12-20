@@ -62,9 +62,8 @@ def choose(w):
     from PySide6.QtWidgets import QDialog,QVBoxLayout,QLineEdit,QListWidget,QListWidgetItem,QLabel
     from PySide6.QtCore import Qt
     from editors import action,line
-    if w.sim or w.worker and w.worker.isRunning():
+    if w.worker and w.worker.isRunning():
         return
-    w.stop()
     batch=w.data[w.group.currentData()]
     current=w.indices[w.files.currentRow()]
     dlg=QDialog(w)
