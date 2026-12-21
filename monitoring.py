@@ -50,15 +50,6 @@ class Settings(QWidget):
         self.setObjectName('card')
         layout=QVBoxLayout(self)
         outer=layout
-        tabs=QTabWidget()
-        outer.addWidget(tabs)
-        def tab(name):
-            page=QWidget()
-            tabs.addTab(page,name)
-            area=QVBoxLayout(page)
-            area.setSpacing(10)
-            return area
-        layout=tab('常规与存储')
         def section(text):
             title=QLabel(text)
             title.setObjectName('heading')
@@ -70,16 +61,6 @@ class Settings(QWidget):
         self.theme=combo(['浅色','深色'],'浅色')
         self.dpi=combo(['300','600'],'300')
         line(layout,'主题',self.theme,'图表分辨率 DPI',self.dpi,None)
-        general=layout
-        layout=tab('解算质量')
-        section('可选温差补偿模型 · MI 残差上限')
-        self.gates=[spin(0,0,100000,' pm') for _ in range(2)]
-        line(layout,'回代 RMS',self.gates[0],'最大单谷绝对残差',self.gates[1],None)
-        tip=QLabel('超过任一已启用的上限时保留诊断并隐藏试算值。0 表示关闭。请依据本批标定与噪声设定。')
-        tip.setWordWrap(True)
-        layout.addWidget(tip)
-        layout.addStretch()
-        layout=general
         section('本地存储')
         path=QLabel(str(w.store.path))
         path.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -100,8 +81,6 @@ class Settings(QWidget):
         self.theme.setCurrentIndex(int(p['dark']))
         self.root.setText(p['root'])
         self.dpi.setCurrentText(str(p['dpi']))
-        for f,key in zip(self.gates,['gate_rms','gate_peak']):
-            f.setValue(p[key])
         self.info.setText('默认目录在下次启动时读取。FIBER_DATA 环境变量优先。')
 
     def apply(self):
@@ -111,7 +90,7 @@ class Settings(QWidget):
         w=self.w
         dark=bool(self.theme.currentIndex())
         try:
-            w.journal.save(gate_rms=self.gates[0].value(),gate_peak=self.gates[1].value(),dark=dark,root=root,dpi=int(self.dpi.currentText()))
+            w.journal.save(dark=dark,root=root,dpi=int(self.dpi.currentText()))
         except sqlite3.Error as e:
             return warning(self,e)
         w.dark=dark

@@ -10,7 +10,7 @@ from figures import COLORS
 from records import export_rows
 import variables
 
-METRICS=['选择分析指标','波长变化','特征波长','特征强度','全谱极值','强度变化','半高宽','线性拟合','显著度','补偿湿度变化']
+METRICS=['选择分析指标','波长变化','特征波长','特征强度','全谱极值','强度变化','半高宽','线性拟合','显著度']
 RESPONSES=['波长变化','特征波长','特征强度','强度变化','半高宽','显著度']
 
 
@@ -123,7 +123,7 @@ class Trends:
         symbol=symbols[metric]
         residual=self.errors.isChecked()
         self.response.setText(symbol+('差' if residual else ''))
-        self.choose.setVisible(mode not in (0,4,9))
+        self.choose.setVisible(mode not in (0,4))
         self.edit.setVisible(w.tracks is not None)
         self.title=w.signal_name()+' · '+(w.polarity.currentText()+' · ' if w.tracks else '')+self.metric.currentText()
         self.info.setText('')
@@ -254,11 +254,5 @@ class Trends:
             p.setLabel('left',('最大值' if peak else '最小值')+f' ({u})')
             series(0,'全谱最大值' if peak else '全谱最小值',
                    [(np.max if peak else np.min)(row[2][0]) for row in rows])
-        else:
-            p.setLabel('left','ΔRH (%RH)')
-            values=[w.estimate(j)[0] for j in range(i+1)]
-            series(0,'补偿湿度变化',[v.rh if v else np.nan for v in values])
-            if not self.lines:
-                return message('请选择温差补偿并设置参考帧')
         p.setXRange(1,max(2,w.indices[-1]+1),padding=.02)
         p.enableAutoRange('y')

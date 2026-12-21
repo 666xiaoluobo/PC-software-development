@@ -170,26 +170,32 @@ assert win.tracks.peak and win.ref==6 and win.variable()[0]=='示例位移'
 assert win.trends.fit_rows
 grab('peaks')
 win.trends.metric.setCurrentIndex(1)
-win.track_settings.clear()
-win.group.setCurrentIndex(next(i for i,g in enumerate(win.data) if g.endswith('厚sio2/湿度-上升')))
-win.profile.setCurrentText('MI 厚膜升湿')
-win.files.setCurrentRow(3)
-assert win.trends.metric.currentIndex()==1 and len(win.trends.lines)==4
-win.trends.checks[0].setChecked(False)
-assert len(win.trends.lines)==3 and win.trends.lines[0][0]=='D2'
-win.trends.all_dips()
-win.trends.metric.setCurrentIndex(4)
-assert win.trends.lines[0][2][0]==min(win.seq[0][2][0])
+assert [win.profile.itemText(i) for i in range(win.profile.count())]==['仅看原谱',AUTO]
+assert win.trends.metric.count()==9
+assert not hasattr(win,'calibration') and not hasattr(win.settings,'gates')
+win.profile.setCurrentIndex(0)
+win.channel.setCurrentIndex(1)
+raw=win.snapshot()
+grab('raw')
+assert '试算ΔRH_%RH' not in raw[0]
+win.restore(raw)
+assert not win.tracks and win.signal_name()=='A'
+legacy=[row[:] for row in raw]
+legacy[1][legacy[0].index('定位配置')]='MI 厚膜升湿'
+try:
+    win.restore(legacy)
+except ValueError as e:
+    assert '仅供查看' in str(e)
+else:
+    raise AssertionError('旧模板不可复算')
+win.restore(snapshot)
 win.trends.metric.setCurrentIndex(1)
-grab('replay')
-win.nav.setCurrentRow(0)
+win.files.setCurrentRow(9)
 win.inspector.pin()
-win.files.setCurrentRow(2)
-win.inspector.focus.setCurrentIndex(2)
+win.files.setCurrentRow(6)
+win.inspector.focus.setCurrentIndex(1)
 win.inspector.zoom.setCurrentIndex(1)
 grab('analysis')
-assert len(win.inspector.lines)==3
-out=Path(os.getenv('FIBER_SAMPLE',tmp_home.name))
 win.inspector.save(out/'fit.png')
 win.inspector.save(out/'fit.pdf')
 assert (out/'fit.pdf').read_bytes().startswith(b'%PDF')
@@ -199,16 +205,6 @@ win.nav.setCurrentRow(0)
 win.files.setCurrentRow(3)
 win.set_reference()
 assert win.ref==3
-assert win.algorithm.findText('四谷反演')==-1
-win.algorithm.setCurrentIndex(1)
-win.files.setCurrentRow(2)
-win.set_reference()
-win.files.setCurrentRow(1)
-assert win.estimate(1)[0] is not None
-assert win.trends.metric.currentIndex()==1
-win.trends.metric.setCurrentIndex(9)
-grab('inversion')
-win.nav.setCurrentRow(0)
 grab('home')
 win.expand.click()
 assert win.trend.parentWidget().isHidden()
@@ -227,25 +223,12 @@ for size in [(920,480),(1280,670),(1440,880)]:
         assert view.width()>=view.minimumSizeHint().width(), (size,page,view.minimumSizeHint())
         assert view.height()>=view.minimumSizeHint().height(), (size,page,view.minimumSizeHint())
         if page==0:
-            for control in (win.inspector.choose,win.chart,win.cal_button,*win.metrics,win.seek):
+            for control in (win.inspector.choose,win.chart,win.reference,*win.metrics,win.seek):
                 assert control.isVisible() and win.rect().contains(control.mapTo(win,control.rect().bottomRight()))
         if size==(920,480) and page==0:
             grab('compact')
 win.resize(1440,880)
 win.nav.setCurrentRow(0)
-key=(win.group.currentData(),*win.temp_key()[1])
-win.legacy_metadata[key]=('测试样品','','','不适用','临时验收')
-assert '不适用' in win.estimate(1)[1]
-del win.legacy_metadata[key]
-win.journal.save(gate_rms=.001)
-win.render()
-assert '残差拦截' in win.estimate(1)[1]
-assert win.snapshot()[2][15]=='' and win.snapshot()[2][17]>.001
-assert win.snapshot()[2][29].startswith('D')
-win.resize(1280,720)
-grab('quality')
-assert win.size().width()==1280 and win.size().height()==720
-win.journal.save(gate_rms=0.)
 win.resize(1920,1080)
 app.processEvents()
 assert win.width()==1920
@@ -288,47 +271,14 @@ assert not dev.pending and (folder/'3.csv').is_file() and dev.sweep.isEnabled()
 assert request('点数不符') is None and not (folder/'4.csv').exists()
 
 win.nav.setCurrentRow(0)
-win.algorithm.setCurrentIndex(1)
-win.dt.setValue(2.5)
-assert win.estimate(1)[0].temp==2.5
-assert win.estimate(2)[0].temp==0
-assert win.estimate(0)[0] is None
-win.algorithm.setCurrentIndex(2)
-assert '参考帧温度缺失' in win.estimate(1)[1]
-editor=TemperatureEditor(win)
-editor.populate({'2.csv':24.7,'3.csv':22.1})
-editor.apply()
-win.render()
-assert abs(win.estimate(1)[0].temp-2.6)<1e-8
-assert '本帧温度缺失' in win.estimate(3)[1]
-win.files.setCurrentRow(1)
-win.set_reference()
-assert abs(win.estimate(2)[0].temp+2.6)<1e-8
-win.files.setCurrentRow(2)
-win.set_reference()
-win.files.setCurrentRow(1)
-baseline=win.estimate(1)[0].rh
-win.cal_button.click()
-cal=win.calibration
-cal.name.setText('回归测试 · 临时配置')
-cal.grid.item(0,1).setText('-800')
-cal.save()
-assert win.cal_id>0 and win.estimate(1)[0].rh!=baseline
-grab('calibration')
-next(b for b in cal.findChildren(QPushButton) if b.text()=='返回主页').click()
-assert win.stack.currentWidget()==win.workspace and win.cal_id>0
-grab('temperature')
 win.archive()
 win.nav.setCurrentRow(1)
-assert win.history.snapshot[2][20]==24.7
-win.history.filter.setCurrentIndex(1)
-assert win.history.frames.rowCount()==2
-win.history.filter.setCurrentIndex(0)
+assert win.history.restore_button.isEnabled() and win.history.frames.rowCount()==10
 grab('history')
 win.history.query.setText('不存在的记录')
 assert not win.history.snapshot
 win.history.query.clear()
-assert len(win.history.snapshot)==12
+assert len(win.history.snapshot)==11
 from PySide6.QtCore import QUrl
 win.jump(QUrl("batch:0"))
 assert win.group.currentIndex()==0
@@ -338,14 +288,14 @@ win.nav.setCurrentRow(3)
 grab('settings')
 win.nav.setCurrentRow(1)
 win.history.restore()
-assert win.nav.currentRow()==0 and win.cal_id>0
+assert win.nav.currentRow()==0 and win.tracks.peak and win.ref==3
 win.close()
 win=Window()
 win.setAttribute(Qt.WA_DontShowOnScreen)
 win.show()
 win.nav.setCurrentRow(1)
 win.history.restore()
-assert win.nav.currentRow()==0 and win.cal_id>0
+assert win.nav.currentRow()==0 and win.tracks.peak and win.ref==3
 win.close()
 assert not exceptions,exceptions
 print('OK')

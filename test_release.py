@@ -100,6 +100,10 @@ def test_lightweight_empty(tmp_path,monkeypatch):
             w.nav.setCurrentRow(i)
         for b in w.findChildren(QPushButton):
             assert b.text() not in ('模拟采集','实验回放','算法对比','播放','实验报告','报警记录','答辩演示')
+        assert [w.profile.itemText(i) for i in range(w.profile.count())]==['仅看原谱','通用分析']
+        for old in ('MI 厚膜升湿','MI 厚膜降湿','MI 薄膜湿度','LPFG S3'):
+            with pytest.raises(ValueError,match='旧模板'):
+                w.restore([['方法','定位配置'],['仅定位',old]])
         with pytest.raises(ValueError,match='旧模拟'):
             w.restore([['方法'],['模拟']])
     finally:

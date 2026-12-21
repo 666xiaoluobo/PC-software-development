@@ -44,7 +44,7 @@ def verify(full,exe):
         data,_=scan(BASE.parent/'数据')
         record(review(data,out/'全库复核.zip',BASE.parent/'02_论文正文/第五章_计算V0.1/manifest.csv'))
         run([sys.executable,str(BASE/'preview.py')],out)
-        record('完整界面回归通过，覆盖 31 批 259 份光谱、三通道、峰谷检测、自定义变量、六种响应、已知温差补偿、通信故障与历史复算。')
+        record('完整界面回归通过，覆盖 31 批 259 份光谱、三通道、峰谷检测、自定义变量、六种响应、仅看原谱与旧模板隔离、通信故障与历史复算。')
     else:
         record('未请求本地全量界面回归。')
     if exe:
